@@ -67,6 +67,7 @@ dialog .status { margin: 7px 0; }
 .level-switch label:has(#levelWeighted) { --level: var(--action); }
 .level-switch label:has(#levelInteger) { --level: var(--red); }
 .level-switch label:has(#levelDense) { --level: #6a3aa2; }
+.level-switch label:has(#levelWall) { --level: #2c3540; }
 .level-switch label:has(input:checked) { color: #fff; background: var(--level); border-color: var(--level); }
 .level-switch label:has(input:focus-visible) { outline: 2px solid var(--action); outline-offset: 1px; }
 .level-switch label:has(input:disabled) { cursor: default; opacity: .6; }

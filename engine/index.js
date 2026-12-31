@@ -13,10 +13,10 @@ function makeMinesEngine(factories) {
   const {adj,candidate,opening,reveal,numberAction}=board;
   const {equivalentGroups,classify,transfer,possibleMineTotals,selectionTotals,gate}=model;
   const {analyze,minimumProof,enumerateNoGuess,confirmationTargets,advance,verify,verifyPlayable,hint,playableHint,shortestHint,inspect,expand,publicBoard,materialize,hideClues,prepareQuestions}=inference;
-  const {growClues,sharedOpening,constrainedDualSharedOpening,jointWitnessOpening,dualSharedOpening,dualSharedGeometry,publicAnchorExtension,difficultyDefaults,generationRanking,generationSchedule,generate,polishCandidate}=generation;
+  const {growClues,sharedOpening,constrainedDualSharedOpening,jointWitnessOpening,dualSharedOpening,dualSharedGeometry,publicAnchorExtension,difficultyDefaults,generationRanking,generationSchedule,generate,polishCandidate,wallMetrics,compareWallMetrics,generateWall}=generation;
   return {version:22,adj,candidate,opening,reveal,numberAction,analyze,equivalentGroups,minimumProof,classify,transfer,
     enumerateNoGuess,growClues,sharedOpening,constrainedDualSharedOpening,jointWitnessOpening,dualSharedOpening,dualSharedGeometry,publicAnchorExtension,possibleMineTotals,selectionTotals,confirmationTargets,gate,advance,verify,verifyPlayable,hint,playableHint,shortestHint,inspect,expand,
-    publicBoard,materialize,hideClues,prepareQuestions,difficultyDefaults,generationRanking,generationSchedule,generate,polishCandidate,
+    publicBoard,materialize,hideClues,prepareQuestions,difficultyDefaults,generationRanking,generationSchedule,generate,polishCandidate,wallMetrics,compareWallMetrics,generateWall,
     assessDifficulty:difficulty.assess,levelExponent:difficulty.levelExponent,levelLayer:difficulty.levelLayer,
     structureScore:difficulty.structureScore,levelContent:difficulty.levelContent,difficultyLevels:difficulty.levels};
 }
@@ -26,7 +26,7 @@ function minesEngineWorkerSource() {
   return [makeMinesBoard,makeSelectionTotals,makeConstraintRows,makeConstraintTransfer,makeConstraintTree,makeConstraintComponents,makeConstraintSearch,makeMinesConstraints,makeMinesShortestProof,makeProofTechniques,
     makeInferenceCertificate,makeInferenceAnalysis,makeInferencePieces,makeInferenceMinimum,makeInferenceHint,makeInferenceVerify,makeInferencePlayable,makeInferenceHiding,makeMinesInference,
     makeClueGrowth,makeCompactCancellation,makeMinesDifficulty,makeCoreLibrary,
-    makeGenerationTopology,makeGenerationGrowth,makeGenerationRoundQuality,makeGenerationConstruct,makeGenerationIslands,makeGenerationSeams,makeGenerationDense,makeGenerationSplice,makeGenerationContinuation,makeGenerationRanking,makeGenerationSession,makeGenerationSearch,makeMinesGeneration,makeMinesEngine].map(factory=>factory.toString()).join('\n')+
+    makeGenerationTopology,makeGenerationGrowth,makeGenerationRoundQuality,makeGenerationConstruct,makeGenerationIslands,makeGenerationSeams,makeGenerationDense,makeGenerationSplice,makeGenerationContinuation,makeGenerationRanking,makeGenerationSession,makeGenerationSearch,makeGenerationWall,makeMinesGeneration,makeMinesEngine].map(factory=>factory.toString()).join('\n')+
     `\nconst junctionTable=${JSON.stringify(typeof junctionTable!=='undefined'?junctionTable:[])};`+
     `\nconst coreBlocks=${JSON.stringify(typeof coreBlocks!=='undefined'?coreBlocks:[])};`;
 }

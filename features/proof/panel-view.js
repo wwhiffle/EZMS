@@ -11,7 +11,7 @@ function makeReasonView({$,element,format,chip,steps,prepareShortestSteps,region
       confirmed:'本轮已标齐，可以开格并插旗',
       'invalid-total':'请选择一个可行的总雷数','invalid-digits':'现有数字无法同时成立',
       'total-budget':'尚未算完可行总雷数','total-error':'可行总雷数计算失败','no-safe-cell':'局面至少需要一个安全格'};
-    $('currentStatus').textContent=game?(current?texts[current.status]:'正在验证当前线索…'):'暂无棋局';
+    $('currentStatus').textContent=game?(current?(game.wallStep && current.status==='finished'?'城墙已攻克（单步通关）':texts[current.status]):'正在验证当前线索…'):'暂无棋局';
     $('reasonStatus').dataset.state=current?.status??'';
     $('currentSafe').textContent=count(current?.safe);
     $('currentMines').textContent=count(current?.mines);
@@ -78,6 +78,50 @@ function makeReasonView({$,element,format,chip,steps,prepareShortestSteps,region
     if(position.left) panel.scrollLeft=position.left;
   }
 
+  const methodLabels=['±1 推理','加权线性','整数推理'];
+  function singleMoveLayer(move) {
+    if(!move) return undefined;
+    if(move.layer!==undefined) return move.layer;
+    if(move.kind==='count' || move.kind==='difference') return 0;
+    if(move.kind==='enumeration' || move.kind==='cut' || move.kind==='resolution' || move.exact) return 2;
+    if(move.kind==='linear') {
+      if(move.slack>0) return 2;
+      const weights=new Map();
+      let floor=false;
+      (function walk(node) {
+        if(!node) return;
+        if(node.kind==='floor') floor=true;
+        if(node.kind==='equation') weights.set(node.row?.source,(weights.get(node.row?.source)??0)+(node.k??1));
+        walk(node.a);walk(node.b);
+      })(move.inequality);
+      if(floor) return 2;
+      return [...weights.values()].some(k=>Math.abs(k)>1)?1:0;
+    }
+    if(move.shortest?.conclusions?.length) {
+      let max=0;
+      for(const goal of move.shortest.conclusions) {
+        const factors=goal?.tree?.factors;
+        if(!factors) return 2;
+        if(factors.some(([,k])=>(k<0?-k:k)>1)) max=Math.max(max,1);
+      }
+      return max;
+    }
+    return undefined;
+  }
+
+  function inferMethodLayer(game,move) {
+    if(game?.wallStep && game.wallStep.layer!==undefined) return game.wallStep.layer;
+    if(!move) return undefined;
+    let layer=singleMoveLayer(move);
+    if(Array.isArray(move.proofs)) {
+      for(const sub of move.proofs) {
+        const subLayer=singleMoveLayer(sub);
+        if(subLayer!==undefined) layer=layer===undefined?subLayer:Math.max(layer,subLayer);
+      }
+    }
+    return layer;
+  }
+
   function captionText(move,style='core',clues=move.sources.length,hasPrerequisites=false) {
     if(move.exact) return '由当前全部公开条件确定，最少线索公式尚未验证。';
     if(style==='chain' || style==='certificate') return move.provisional || hasPrerequisites
@@ -137,6 +181,14 @@ function makeReasonView({$,element,format,chip,steps,prepareShortestSteps,region
       const waitingForChain=chain && !!m.shortest && traces===undefined;
       let captionStyle='core';
       if(chain && traces) captionStyle=traces.some(Boolean)?'chain':'certificate';
+      if(!weak) {
+        const layer=inferMethodLayer(game,m);
+        if(layer!==undefined) {
+          const methodEl=element('p','proof-method',`推理方法：${methodLabels[layer]}`);
+          methodEl.dataset.layer=String(layer);
+          body.append(methodEl);
+        }
+      }
       const caption=element('p','proof-caption',captionText(m,captionStyle,sources.length,a.prior.length>0));
       caption.dataset.style=captionStyle;
       body.append(caption);

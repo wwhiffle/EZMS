@@ -29,14 +29,37 @@ function makeGenerationView({$,fields,timers=globalThis}) {
     cancel.disabled=!searching;
   }
 
-  function controls({searching,busy,auto}) {
-    for(const id of fields) $(id).disabled=searching;
-    $('generate').disabled=searching || busy && !auto;
+  function syncWallMethod() {
+    const isWall=!!$('levelWall')?.checked;
+    const wrap=$('wallOptions');
+    if(wrap) wrap.hidden=!isWall;
+    for(const id of ['width','height']) {
+      const input=$(id);
+      if(!input) continue;
+      input.min=isWall?'7':'6';
+      if(isWall && Number(input.value)>0 && Number(input.value)<7) input.value='7';
+    }
+  }
+
+  function controls({searching,busy,auto,canAccept=false,continuous=false}) {
+    for(const id of fields) {
+      const el=$(id);
+      if(el) el.disabled=searching;
+    }
+    const generate=$('generate'), accept=$('acceptCandidate');
+    const showAccept=searching && continuous;
+    generate.hidden=showAccept;
+    generate.disabled=searching || busy && !auto;
+    if(accept) {
+      accept.hidden=!showAccept;
+      accept.disabled=!showAccept || !canAccept;
+    }
+    syncWallMethod();
     showSearchControls(searching);
   }
   function showMode(editing) { $('settings').hidden=editing; }
 
-  return {saySearch,showSearchControls,controls,showMode};
+  return {saySearch,showSearchControls,controls,showMode,syncWallMethod};
 }
 
 if(typeof module!=='undefined') module.exports=makeGenerationView;

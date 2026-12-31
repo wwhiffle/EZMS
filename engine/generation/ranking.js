@@ -123,8 +123,9 @@ function makeGenerationRanking(deps) {
     // 大棋盘的单轮搜索通常更耗时，因此更早增加搜索路数。
     const roundsPerSeed=area<=64 ? 32 : area<=256 ? 16 : 8;
     const lanesAt=rounds=>Math.min(limit,initial+Math.floor(rounds/roundsPerSeed));
-    // 各档都在首个成功棋局处结束，不再持续搜索候选。
-    return {initial,limit,lanesAt,continuous:false};
+    // 城墙模式持续并行迭代，直到玩家点击完成生成；其余各档在首个成功棋局处结束。
+    const continuous=p.level==='wall';
+    return {initial,limit,lanesAt,continuous};
   }
 
   return {compareOpening,standardDifficulty,difficultyDefaults,usesLargeTopology,levelExponents,levelTargets,generationRanking,generationSchedule};

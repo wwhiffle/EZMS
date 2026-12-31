@@ -1,0 +1,19 @@
+{
+  "name": "ezms",
+  "version": "1.0.0",
+  "private": true,
+  "description": "无猜扫雷 EZMS — static web app served by Express for AI Studio",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node -e \"const fs=require('fs'); if(!fs.existsSync('index.html')) { console.error('Missing index.html'); process.exit(1); } console.log('Static site verified.');\"",
+    "lint": "node --check server.js && node --check app.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}

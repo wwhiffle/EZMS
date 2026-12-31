@@ -5,6 +5,7 @@ function makeGenerationSearch(deps) {
   const {adj,islandCompletions,beginGrowth,growClues,branchedOpenings,candidate,compactCancellation,compactOverlap,compareGrowthOptions,construct,countSharedIntersections,denseOpeningSearch,difficultyDefaults,finishGrowth,generationRanking,growLayout,growTopologyLayout,growWithin,growthOptions,growthSafeCells,nearbyClues,opening,projectDenseOpening,pruneTopology,random,rectangularCompletions,reduceTopology,refine,seamPlacements,seedCompact,seedLargeOpening,seedOpening,shapedCompletions,spliceParts,weightedParts,standardDifficulty,startSession,topologyOf,topologyTrials,topologyVariants,usesLargeTopology,verify}=deps;
 
   function* generate(p,seed,onCandidate,options={}) {
+    if(p.level==='wall' && deps.generateWall) { yield* deps.generateWall(p,seed); return; }
     const {originalTarget=false}=options;
     const {target,fits,compare,compareClosest,compareCandidates,primary,atLeast:rankAtLeast}=generationRanking(p);
     const area=p.w*p.h, tiny=area===2 || p.w===2 && p.h===2;

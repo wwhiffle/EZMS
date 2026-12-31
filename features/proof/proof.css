@@ -21,9 +21,12 @@
 .proof-top h3 { margin: 0; font-size: 19px; }
 .proof-top .targets { margin-top: 7px; }
 .proof-body { padding: 11px 14px 13px; }
+.proof-method { display: inline-block; margin: 0 0 6px; padding: 2px 8px; border-radius: 5px; font-weight: 700; font-size: 12px; background: #e8eef7; color: #1f3c66; }
+.proof-method[data-layer="1"] { background: #efe9fb; color: #4c2685; }
+.proof-method[data-layer="2"] { background: #fae9ec; color: #7e1f33; }
 .proof-caption { margin: 0 0 8px; color: var(--muted); font-weight: 650; }
 .proof-chips, .formula { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.proof-chips { max-height: 115px; overflow: auto; }
+.proof-chips { max-height: 180px; overflow: auto; }
 .proof-cell { min-height: 0; padding: 2px 6px; border-radius: 5px; font: 600 12px/1.35 ui-monospace, "Microsoft YaHei UI", monospace; }
 .proof-cell:hover { border-color: currentColor; }
 .clues .proof-cell, .proof-note .proof-cell { background: #fff3d5; border-color: #e6cf9c; color: #6c410a; }

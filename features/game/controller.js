@@ -23,7 +23,8 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
     progress.toggleAttribute('data-complete',complete);
     const text=$('roundText');
     // 标齐后右侧出现「开格并插旗」按钮，文字不再重复，保持一行。
-    const message=!showProgress?'':`本轮已确认 ${batch.marked.size} / ${batch.total} 格`;
+    const wall=!!getGame()?.wallStep;
+    const message=!showProgress?'':`${wall?'本步':'本轮'}已确认 ${batch.marked.size} / ${batch.total} 格`;
     if(text.textContent!==message) text.textContent=message;
     text.toggleAttribute('data-complete',complete);
     updateOperationCard();
@@ -85,10 +86,22 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
     if(g===getGame() && g.answers && result?.status!=='complete') say('只显示已证实的答案；其余格尚未判定。','error');
   }
 
+  function targetsFor(g) {
+    if(!g?.wallStep) return engine.confirmationTargets;
+    const {safe=[],mines=[]}=g.wallStep;
+    return (state,flags)=>{
+      const targets=new Map();
+      for(const v of safe) if(state[v]==='safe') targets.set(v,'safe');
+      for(const v of mines) if(state[v]==='mine' && !flags.has(v)) targets.set(v,'mine');
+      return targets.size?targets:engine.confirmationTargets(state,flags);
+    };
+  }
+
   function finish() {
-    gameModel.markWon(getGame(),Date.now());
+    const g=getGame();
+    gameModel.markWon(g,Date.now());
     stopAuto();
-    say('通关 · 所有安全格已打开','success');
+    say(g?.wallStep?'通关 · 城墙已攻克（1 步）':'通关 · 所有安全格已打开','success');
     feedback.sound('won');
     onFinish?.();
     onEvent('won',{});
@@ -103,7 +116,7 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
       feedback.sound('rejected');
       say(judgment?.status==='invalid'?'当前线索互相矛盾。':'未能核对当前局面。','error'); return;
     }
-    const batch=g.manual??makeManualBatch(judgment.state,g.flags,engine.confirmationTargets,g.notes);
+    const batch=g.manual??makeManualBatch(judgment.state,g.flags,targetsFor(g),g.notes);
     const added=cells.filter(i=>!batch.marked.has(i));
     const wasDone=batch.done;
     const result=batch.record(cells,kind,from);
@@ -118,7 +131,12 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
     for(const i of cells) feedback.clearRejection(boardView.buttons[i]);
     g.manual=batch;
     const confirmed=added.filter(i=>batch.marked.has(i));
-    if(!confirmed.length) feedback.sound(from===undefined?'click':'erase');
+    if(!confirmed.length) {
+      feedback.sound(from===undefined?'click':'erase');
+      if(from===undefined && g.wallStep && cells.some(i=>g.visible[i]<0 && !g.flags.has(i) && judgment.state[i]===kind)) {
+        say('该格可解，但请标出当前城墙目标格（打开「推导」可查看提示）。');
+      }
+    }
     showMarks(g,confirmed,wasDone);
   }
 
@@ -140,7 +158,7 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
           unflagged.push(op.unflag);
           continue;
         }
-        g.manual??=makeManualBatch(judgment.state,g.flags,engine.confirmationTargets,g.notes);
+        g.manual??=makeManualBatch(judgment.state,g.flags,targetsFor(g),g.notes);
         wasDone??=g.manual.done;
         const result=g.manual.record(op.cells,op.kind);
         if(result.wrong!==undefined) throw Error('批量作答与模拟不一致');
@@ -215,8 +233,14 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
     g.flags=flags;
     discardOpenedMarks(g,safe);
     gameModel.resetConfirmation(g);
-    g.current=g.verification=undefined; scheduleVerification();
-    const won=g.opened===g.visible.length-g.board.mines;
+    const won=g.wallStep ? true : g.opened===g.visible.length-g.board.mines;
+    if(won && g.wallStep) {
+      g.current={status:'finished'};
+      g.verification=g.openingVerification??g.verification;
+    } else {
+      g.current=g.verification=undefined;
+    }
+    scheduleVerification();
     proof.clearHint(!won && proof.visible);
     onEvent('committed',{opened:safe.length,flagged:mines.length});
     if(won) finish();
@@ -277,7 +301,7 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
     if(safe.some(v=>judgment.state[v]!=='safe') || mines.some(v=>judgment.state[v]!=='mine')) {
       say('推导未通过核对，红色标记未改变。','error');return false;
     }
-    g.manual??=makeManualBatch(judgment.state,g.flags,engine.confirmationTargets,g.notes);
+    g.manual??=makeManualBatch(judgment.state,g.flags,targetsFor(g),g.notes);
     const added=[...safe,...mines.filter(i=>!g.flags.has(i))].filter(i=>!g.manual.marked.has(i));
     if(added.length && auto && latestProof) {
       proof.cancelProofRequest();
@@ -286,7 +310,15 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
     }
     const wasDone=g.manual.done;
     g.manual.recordStep(safe,mines);
-    const confirmed=added.filter(i=>g.manual.marked.has(i));
+    let confirmed=added.filter(i=>g.manual.marked.has(i));
+    if(!confirmed.length && g.wallStep && !g.manual.done) {
+      const wsSafe=(g.wallStep.safe??[]).filter(v=>judgment.state[v]==='safe' && !g.manual.marked.has(v));
+      const wsMines=(g.wallStep.mines??[]).filter(v=>judgment.state[v]==='mine' && !g.flags.has(v) && !g.manual.marked.has(v));
+      if(wsSafe.length || wsMines.length) {
+        g.manual.recordStep(wsSafe,wsMines);
+        confirmed=[...wsSafe,...wsMines].filter(i=>g.manual.marked.has(i));
+      }
+    }
     if(!confirmed.length) return false;
     if(a.move.exact) g.batchAutoSolve=true;
     showMarks(g,confirmed,wasDone);
@@ -372,9 +404,14 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
     if (!getGame() || generation.searching || gameRequests.busy && !auto) return;
     dismissSearchResult();
     stopAuto();
-    const {original,p,originalVisible,originalFlags}=getGame();
+    const {original,p,originalVisible,originalFlags,wallStep,openingVerification}=getGame();
     try {
       const position=await prepareGame({board:original,visible:originalVisible,flags:originalFlags},p);
+      if(wallStep) {
+        position.wallStep=wallStep;
+        if(openingVerification) position.openingVerification=openingVerification;
+        position.manual=undefined;
+      }
       mount(position);
       say(getGame().state === 'won' ? '首开通关 · 所有安全格已打开' : '已恢复原始开局。');
     } catch(error) {say(error.message,'error');}

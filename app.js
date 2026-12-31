@@ -16,7 +16,7 @@
   const viewport = $('gameViewport');
   const fullscreen = makeGameFullscreen(viewport, $('fullscreenToggle'), $('fullscreenStatus'));
   const feedback = makeGameFeedback($('soundToggle'));
-  const fields = ['width', 'height', 'levelNormal', 'levelNetwork', 'levelWeighted', 'levelInteger', 'levelDense'];
+  const fields = ['width', 'height', 'levelNormal', 'levelNetwork', 'levelWeighted', 'levelInteger', 'levelDense', 'levelWall', 'wallMethod', 'wallRequireTotal', 'wallMinClues', 'wallMinSets'];
   let game;
   let editing=false;
   const proofTargets=new WeakMap(), proofRows=new WeakMap();
@@ -48,7 +48,7 @@
     $('board').setAttribute('aria-busy',String(busy));
     // 搜索中和预览候选时棋盘灰白，表示不可游玩。
     $('board').classList.toggle('inactive',searching || !!game?.preview);
-    generationView.controls({searching,busy,auto});
+    generationView.controls({searching,busy,auto,canAccept:generation.canAccept,continuous:generation.continuous});
     editorView.controls({game,editing,locked,hasParkedGame:!!editorModel.parkedGame,draftMinesValid,draftTotals});
     seedView.controls({game,locked,draftMinesValid,draftTotals});
     gameView.controls({game,editing,searching,busy,auto});

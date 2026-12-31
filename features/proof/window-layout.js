@@ -22,11 +22,13 @@ const proofWindowLayout=(()=>{
     const roomAbove=Math.min(bottom,reasonSlot.top-panelGap)-top;
     const roomBelow=bottom-belowStart;
     const useBelow=roomAbove<Math.min(180,(bottom-top)*.45) && roomBelow>roomAbove;
+    const rawRoom=Math.max(minPanelRoom,useBelow?roomBelow:roomAbove);
+    const room=Math.max(rawRoom,Math.min(bottom-top,280));
     return {
       left:useRight?tools.right+toolGap:panelInset,
       right:side && !useRight?width-tools.left+toolGap:undefined,
-      top:Math.min(useBelow?belowStart:top,Math.max(top,bottom-minPanelRoom)),
-      room:Math.max(minPanelRoom,useBelow?roomBelow:roomAbove),
+      top:Math.min(useBelow?belowStart:top,Math.max(top,bottom-room)),
+      room,
       closeOnLeft:tight && !side
     };
   }

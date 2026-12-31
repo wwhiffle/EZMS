@@ -1,0 +1,5 @@
+{
+  "name": "无猜扫雷 EZMS",
+  "description": "支持动态雷图、最短推导公式证明、蓝标推理与局面编辑器的无猜扫雷网页游戏。",
+  "requestFramePermissions": []
+}
