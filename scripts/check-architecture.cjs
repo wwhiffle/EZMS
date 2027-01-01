@@ -4,17 +4,32 @@
 // 层次自低到高：engine → board、shell、worker → features → app.js。
 // 页面脚本是全局工厂函数，依赖以「引用其他文件定义的顶层名字」计。
 const {execFileSync}=require('node:child_process');
-const {readFileSync}=require('node:fs');
-const {join}=require('node:path');
+const {readFileSync,readdirSync}=require('node:fs');
+const {join,relative}=require('node:path');
 
 const root=join(__dirname,'..');
 const limit=500;
 const code=/\.(js|cjs|mjs|java|py|sh|css|html)$/;
 const rank={engine:0,board:1,shell:1,worker:1,features:2,'app.js':3};
+const skipDirs=new Set(['node_modules','.git','.cleararch','.doc-forest','build','_site']);
+
+function walk(dir,out=[]) {
+  for(const ent of readdirSync(dir,{withFileTypes:true})) {
+    if(skipDirs.has(ent.name)) continue;
+    const full=join(dir,ent.name);
+    if(ent.isDirectory()) walk(full,out);
+    else if(code.test(ent.name)) out.push(relative(root,full).replace(/\\/g,'/'));
+  }
+  return out;
+}
 
 function files() {
-  return execFileSync('git',['ls-files','-co','--exclude-standard'],{cwd:root,encoding:'utf8'})
-    .split('\n').filter(f=>f && code.test(f));
+  try {
+    return execFileSync('git',['ls-files','-co','--exclude-standard'],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']})
+      .split('\n').filter(f=>f && code.test(f));
+  } catch {
+    return walk(root).sort();
+  }
 }
 
 function longFiles(list=files()) {

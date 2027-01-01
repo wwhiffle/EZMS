@@ -5,76 +5,12 @@
 // 通过多核心拼接、邻接高密簇叠加与去问号扩建持续迭代强化，直到玩家点击「完成生成」。
 function makeGenerationWall(deps) {
   const {
-    adj,random,verify,stepCost,opening,
+    adj,random,verify,opening,
     coreLibrary,catalog,candidates,
-    compactOverlap,construct,denseOpeningSearch,nearbyClues,generate
+    denseOpeningSearch,nearbyClues,generate,
+    wallMetrics,compareWallMetrics,matchesFilters,buildSealedBoard,
+    wallShuffle,occupancyOf,stampJunction,stampWeightedCore,stampCluster,buildPlusOneCandidate
   }=deps;
-
-  const symmetries=[[1,0,0,1],[0,1,-1,0],[-1,0,0,-1],[0,-1,1,0],[-1,0,0,1],[1,0,0,-1],[0,1,1,0],[0,-1,-1,0]];
-
-  function proofStructure(mv) {
-    if(!mv) return {kind:'unknown',depth:0,nodes:0,maxWeight:1,weightExcess:0,floorCount:0,slack:0};
-    const kind=mv.kind??'linear', slack=Math.max(0,mv.slack??0), nodes=Array.isArray(mv.nodes)?mv.nodes.length:0;
-    if(kind==='count') return {kind,depth:0,nodes,maxWeight:1,weightExcess:0,floorCount:0,slack};
-    if(kind==='difference') return {kind,depth:1,nodes,maxWeight:1,weightExcess:0,floorCount:0,slack};
-    let depth=0, floorCount=0;
-    const weights=new Map();
-    if(mv.inequality) {
-      const walk=r=>{
-        if(!r) return 0;
-        if(r.kind==='floor') floorCount++;
-        if(r.kind==='equation') {weights.set(r.row?.source,(weights.get(r.row?.source)??0)+(r.k??1));return 0;}
-        return r.row?0:1+Math.max(walk(r.a),r.b?walk(r.b):0);
-      };
-      const treeDepth=walk(mv.inequality);
-      depth=mv.depth??treeDepth;
-    } else depth=mv.depth??(kind==='enumeration'?2:0);
-    let maxWeight=1, weightExcess=0;
-    for(const w of weights.values()) {const a=Math.abs(w);if(a>maxWeight) maxWeight=a;if(a>1) weightExcess+=a-1;}
-    return {kind,depth,nodes,maxWeight,weightExcess,floorCount,slack};
-  }
-
-  // 单步城墙综合强度分：优先最少线索、多集合、总雷数、推导深度与技巧复杂度，聚焦少结论格，不因无关暗格加分。
-  function wallMetrics(board,fact,mv) {
-    const clues=fact.clues??0, sets=fact.sets??0, usesTotal=!!fact.total, cost=Number(stepCost(fact).toFixed(1));
-    const safe=mv.safe??(mv.value?[]:mv.vs)??[], mines=mv.mines??(mv.value?mv.vs:[])??[], targets=safe.length+mines.length;
-    const covered=board.w*board.h-(board.opening?.length??0), presetFlags=board.initialFlags?.length??0;
-    const {kind,depth,nodes,maxWeight,weightExcess,floorCount,slack}=proofStructure(mv);
-    const techBonus=kind==='enumeration'?22:kind==='cut'||floorCount>0?16+Math.min(12,floorCount*6):
-      kind==='resolution'?12+Math.min(18,Math.floor(nodes/3)*2):(slack>0?Math.min(14,6+slack*4):0)+Math.min(16,weightExcess*3);
-    const focusBonus=targets===1?6:targets===2?3:-Math.min(18,Math.max(0,targets-3)*3);
-    const score=Number((clues*16+sets*22+(usesTotal?28:0)+depth*3.5+techBonus+focusBonus-presetFlags*1.5).toFixed(1));
-    return {steps:1,rounds:1,clues,sets,peakClues:clues,maxSets:sets,targets,usesTotal,depth,proofKind:kind,nodes,maxWeight,floorCount,slack,stepCost:cost,covered,presetFlags,layer:fact.layer,score};
-  }
-
-  function compareWallMetrics(a,b) {
-    if(!b) return 1;
-    if(!a) return -1;
-    return (a.score-b.score) || ((a.depth??0)-(b.depth??0)) || (a.clues-b.clues) || (a.sets-b.sets) ||
-      (Number(a.usesTotal)-Number(b.usesTotal)) || (b.targets-a.targets) || (b.presetFlags-a.presetFlags) || (a.stepCost-b.stepCost);
-  }
-
-  function matchesFilters(fact,minClues,minSets,requireTotal) {
-    if((fact.clues??0)<minClues) return false;
-    if((fact.sets??0)<minSets) return false;
-    if(requireTotal && !fact.total) return false;
-    return true;
-  }
-
-  function buildSealedBoard(w,h,ns,clueCells,covered,bombs,seed,initialFlags) {
-    const clues=ns.map(row=>row.reduce((s,v)=>s+Number(bombs[v]),0));
-    const mines=bombs.reduce((s,v)=>s+Number(v),0);
-    if(mines<=0 || mines>=w*h) return null;
-    const openingCells=[], hidden=new Set();
-    for(let v=0;v<w*h;v++) {
-      if(covered.has(v) || bombs[v]) continue;
-      openingCells.push(v);
-      if(!clueCells.has(v) && ns[v].some(u=>covered.has(u))) hidden.add(v);
-    }
-    if(!openingCells.length || !covered.size) return null;
-    const keptFlags=initialFlags?.length ? initialFlags.filter(v=>covered.has(v) && bombs[v]) : [];
-    return {w,h,ns,bombs,clues,opening:openingCells,mines,hidden,seed,fixedLayout:true,...(keptFlags.length?{initialFlags:keptFlags}:{})};
-  }
 
   // 切至步骤 si 之前的状态并重新严格认证 step 0。
   function snapshotAtStep(srcBoard,rep,si,targetLayer,filters) {
@@ -108,11 +44,14 @@ function makeGenerationWall(deps) {
     return {board:snap,report:{...r2,trace:[]},wallStep,wallMetrics:m};
   }
 
-  function extractBestStep(srcBoard,targetLayer,filters,minScore=-Infinity) {
+  function extractBestStep(srcBoard,targetLayer,filters,minScore=-Infinity,allowEscalate=false) {
     if(!srcBoard || !srcBoard.opening?.length) return null;
     const flags=new Set(srcBoard.initialFlags??[]);
     const q={w:srcBoard.w,h:srcBoard.h,mines:srcBoard.mines,...(srcBoard.hidden?.size?{hidden:srcBoard.hidden}:{})};
-    const rep=verify(srcBoard,q,{certify:true,trace:true,marks:flags,flags});
+    let rep=verify(srcBoard,q,{certify:true,trace:true,marks:flags,flags});
+    if(allowEscalate && rep.status==='minimum-unavailable') {
+      rep=verify(srcBoard,q,{certify:true,trace:true,marks:flags,flags,escalate:true});
+    }
     if(rep.status!=='passed' || !rep.steps) return null;
     const scored=[];
     for(let si=0;si<rep.stepFacts.length;si++) {
@@ -124,7 +63,7 @@ function makeGenerationWall(deps) {
       scored.push({si,score:m.score,depth:m.depth,clues:f.clues,sets:f.sets,targets:m.targets});
     }
     scored.sort((a,b)=>(b.score-a.score)||(b.depth-a.depth)||(b.clues-a.clues)||(b.sets-a.sets)||(a.targets-b.targets));
-    for(let j=0;j<Math.min(3,scored.length);j++) {
+    for(let j=0;j<Math.min(8,scored.length);j++) {
       const res=snapshotAtStep(srcBoard,rep,scored[j].si,targetLayer,filters);
       if(res) return res;
     }
@@ -138,7 +77,7 @@ function makeGenerationWall(deps) {
     let pool=(sources??[]).filter(v=>v>=0 && openSet.has(v) && !hidden.has(v));
     if(!pool.length) pool=srcBoard.opening.filter(v=>!hidden.has(v) && srcBoard.ns[v].some(u=>!openSet.has(u)));
     if(!pool.length) return null;
-    const order=shuffle(pool,localR), tries=Math.min(order.length,maxTries);
+    const order=wallShuffle(pool,localR), tries=Math.min(order.length,maxTries);
     for(let t=0;t<tries;t++) {
       const nextHidden=new Set(hidden);
       nextHidden.add(order[t]);
@@ -147,116 +86,6 @@ function makeGenerationWall(deps) {
       if(res) return res;
     }
     return null;
-  }
-
-  function shuffle(list,r) {
-    const copy=list.slice();
-    for(let i=copy.length-1;i>0;i--) {const j=r(i+1);[copy[i],copy[j]]=[copy[j],copy[i]];}
-    return copy;
-  }
-
-  function occupancyOf(board) {
-    const area=board.w*board.h, used=new Uint8Array(area);
-    const openSet=new Set(board.opening??[]), clueCells=new Set(), covered=new Set();
-    const flags=board.initialFlags??[];
-    for(let v=0;v<area;v++) {
-      if(!openSet.has(v)) {covered.add(v);used[v]=1;}
-      else if(!board.hidden?.has(v) && board.ns[v].some(u=>!openSet.has(u))) {clueCells.add(v);used[v]=1;}
-    }
-    for(const v of flags) {covered.add(v);used[v]=1;}
-    return {used,clueCells,covered,bombs:board.bombs.slice(),initialFlags:flags};
-  }
-
-  // 放置摆法表整数模块；tight=true 时允许与已有模块邻接融合，小棋盘也能叠加双模块。
-  function stampJunction(w,h,ns,cat,val,r,used,clueCells,covered,bombs,shuffleBombs=true,tight=false) {
-    const [a,b,c,d]=symmetries[r(8)], at=([x,y])=>[a*x+b*y,c*x+d*y];
-    const pts=[...cat.owners,...cat.regions.flatMap(rg=>rg.points)].map(at);
-    const mx=Math.min(...pts.map(q=>q[0])), my=Math.min(...pts.map(q=>q[1]));
-    const span=Math.max(...pts.map(q=>q[0]))-mx, height=Math.max(...pts.map(q=>q[1]))-my;
-    if(span>=w || height>=h) return false;
-    const px=r(w-span), py=r(h-height), cell=pt=>{const [x0,y0]=at(pt);return (y0-my+py)*w+x0-mx+px;};
-    const owners=cat.owners.map(cell), regCells=cat.regions.map(rg=>rg.points.map(cell)), all=[...owners,...regCells.flat()];
-    if(used && all.some(v=>used[v] || (!tight && ns[v].some(u=>used[u])))) return false;
-    if(used) for(const v of all) used[v]=1;
-    for(const v of owners) clueCells.add(v);
-    regCells.forEach((cells,j)=>{
-      const order=cells.slice();
-      for(let i=0;i<order.length;i++) {
-        if(shuffleBombs) {const q=i+r(order.length-i);[order[i],order[q]]=[order[q],order[i]];}
-        covered.add(order[i]);bombs[order[i]]=i<val.sample[j];
-      }
-    });
-    return true;
-  }
-
-  // 惰性从 coreLibrary 抽取并放置加权核心；tight=true 时允许与已有核心贴边耦合。
-  function stampWeightedCore(w,h,ns,r,used,clueCells,covered,bombs,count,tight=false) {
-    if(!count) return false;
-    for(let attempt=0;attempt<28;attempt++) {
-      const t=coreLibrary.template('weighted',r(count));
-      if(!t) continue;
-      const [a,b,c,d]=symmetries[r(8)], pts=t.map(([x,y,k])=>[a*x+b*y,c*x+d*y,k]);
-      const mx=Math.min(...pts.map(q=>q[0])), my=Math.min(...pts.map(q=>q[1]));
-      const span=Math.max(...pts.map(q=>q[0]))-mx, height=Math.max(...pts.map(q=>q[1]))-my;
-      if(span>=w || height>=h) continue;
-      const px=r(w-span), py=r(h-height), cells=pts.map(([x,y,k])=>[(y-my+py)*w+x-mx+px,k]);
-      if(used && cells.some(([v])=>used[v] || (!tight && ns[v].some(u=>used[u])))) continue;
-      if(used) for(const [v] of cells) used[v]=1;
-      for(const [v,k] of cells) if(k==='0') clueCells.add(v); else {covered.add(v);bombs[v]=k==='*';}
-      return true;
-    }
-    return false;
-  }
-
-  // 在空白区放一个高交叠线索簇；allowTouch=true 时优先贴合活跃核心前沿叠加耦合，冲高线索、深度与多集合数。
-  function stampCluster(w,h,ns,r,used,clueCells,covered,bombs,targetClues,allowTouch=false,anchorSet=null) {
-    const area=w*h, candidates=[], preferred=[];
-    if(allowTouch && covered.size) for(let v=0;v<area;v++) {
-      if(clueCells.has(v) || covered.has(v) || bombs[v] || !ns[v].some(u=>covered.has(u))) continue;
-      candidates.push(v);
-      if(anchorSet?.size && ns[v].some(u=>anchorSet.has(u) || ns[u].some(x=>anchorSet.has(x)))) preferred.push(v);
-    }
-    const pool=preferred.length?preferred:candidates;
-    for(let attempt=0;attempt<12;attempt++) {
-      const seedCell=pool.length?pool[r(pool.length)]:r(area);
-      if(!allowTouch && used && (used[seedCell] || ns[seedCell].some(u=>used[u]))) continue;
-      if(clueCells.has(seedCell) || covered.has(seedCell)) continue;
-      const picked=[seedCell], inPicked=new Set([seedCell]);
-      while(picked.length<targetClues) {
-        const frontier=[];
-        for(const u of picked) for(const v of ns[u]) {
-          if(inPicked.has(v) || clueCells.has(v) || covered.has(v)) continue;
-          if(!allowTouch && used && (used[v] || ns[v].some(x=>used[x]))) continue;
-          frontier.push(v);
-        }
-        if(!frontier.length) break;
-        const pick=frontier[r(frontier.length)];
-        picked.push(pick); inPicked.add(pick);
-      }
-      if(!allowTouch && picked.length<4 || allowTouch && picked.length<1) continue;
-      const reg=new Set();
-      for(const u of picked) for(const v of ns[u]) if(!inPicked.has(v) && !clueCells.has(v) && !covered.has(v)) reg.add(v);
-      if(!allowTouch && (reg.size<5 || used && [...reg].some(v=>used[v] || ns[v].some(x=>used[x])))) continue;
-      const rate=30+r(36);
-      if(used) { for(const u of picked) used[u]=1; for(const v of reg) used[v]=1; }
-      for(const u of picked) clueCells.add(u);
-      for(const v of reg) { covered.add(v); bombs[v]=r(100)<rate; }
-      return true;
-    }
-    return false;
-  }
-
-  function buildPlusOneCandidate(p,ns,id,k,r,near) {
-    const area=p.w*p.h;
-    if(k%3===0 && compactOverlap && construct) {
-      const mines=Math.max(4,Math.min(area-6,Math.round(area*(0.24+r(20)/100))));
-      const list=compactOverlap(p,ns,near,id,mines,true);
-      const built=list?.length && construct(p,id,ns,mines,list[r(list.length)],undefined,true,{simple:true});
-      if(built?.bombs) return {...built,fixedLayout:true};
-    }
-    const clueCells=new Set(), covered=new Set(), bombs=Array(area).fill(false);
-    const count=4+r(Math.max(2,Math.min(12,Math.max(7,Math.floor(area*0.16)))-3));
-    return stampCluster(p.w,p.h,ns,r,null,clueCells,covered,bombs,count,false) ? buildSealedBoard(p.w,p.h,ns,clueCells,covered,bombs,id) : null;
   }
 
   // 主生成器：全尺寸启用多核心拼接、邻接高密簇叠加与去问号扩建。
@@ -271,15 +100,51 @@ function makeGenerationWall(deps) {
       requireTotal:!!p.wallRequireTotal
     };
     const weightedCount=coreLibrary?.count('weighted')??0;
+    // 借助 coreLibrary.clues() 免解析扫描全部加权核心，精准锁定最高线索档（如 12 线索）与次高档（如 11 线索）。
+    const eliteWeightedIdx=[], topWeightedIdx=[];
+    if(weightedCount>0 && (targetLayer===1 || (targetLayer===2 && w>=10 && h>=10))) {
+      let maxClues=0;
+      const clueOf=coreLibrary.clues ? i=>coreLibrary.clues('weighted',i) : null;
+      if(clueOf) {
+        for(let i=0;i<weightedCount;i++) {
+          const c=clueOf(i);
+          if(c>maxClues) maxClues=c;
+        }
+        const topCut=Math.max(8,maxClues-1);
+        for(let i=0;i<weightedCount;i++) {
+          const c=clueOf(i);
+          if(c===maxClues && maxClues>=8) eliteWeightedIdx.push(i);
+          else if(c>=topCut) topWeightedIdx.push(i);
+        }
+      } else {
+        const sampleCap=Math.min(weightedCount,2400);
+        const stride=weightedCount<=sampleCap?1:weightedCount/sampleCap;
+        const sampled=[];
+        for(let s=0;s<sampleCap;s++) {
+          const idx=Math.floor(s*stride);
+          const t=coreLibrary.template('weighted',idx);
+          if(!t) continue;
+          let clues=0;
+          for(let j=0;j<t.length;j++) if(t[j][2]==='0') clues++;
+          if(clues>maxClues) maxClues=clues;
+          if(clues>=8) sampled.push([idx,clues]);
+        }
+        const topCut=Math.max(8,maxClues-1);
+        for(const [idx,clues] of sampled) {
+          if(clues===maxClues && maxClues>=8) eliteWeightedIdx.push(idx);
+          else if(clues>=topCut) topWeightedIdx.push(idx);
+        }
+      }
+    }
 
     // 整数模块按 k=4 → k=5 → k=6 → k=7 → k=3 排序并惰性缓存 catalog。
     const orderRank=k=>k===4?0:k===5?1:k===6?2:k===7?3:4;
-    const rawIntModules=shuffle(candidates(2),r).sort((a,b)=>orderRank(a.k)-orderRank(b.k));
+    const rawIntModules=wallShuffle(candidates(2),r).sort((a,b)=>orderRank(a.k)-orderRank(b.k));
     const intCache=new Map();
     function getIntEntry(idx) {
       if(!intCache.has(idx)) {
         const m=rawIntModules[idx], cat=catalog(m);
-        const vals=shuffle(cat.sealed.filter(s=>s.layer===2),r);
+        const vals=wallShuffle(cat.sealed.filter(s=>s.layer===2),r);
         intCache.set(idx,{m,cat,vals});
       }
       return intCache.get(idx);
@@ -313,7 +178,35 @@ function makeGenerationWall(deps) {
     const near=nearbyClues(ns);
     const layoutKey=b=>b.opening.slice().sort((a,c)=>a-c)+':'+b.bombs.map(Number).join('')+':'+[...(b.hidden??[])].sort((a,c)=>a-c).join(',')+':'+(b.initialFlags??[]).join(',');
     const seen=new Set();
-    let best=null, passed=0, constructed=0;
+    let best=null, passed=0, constructed=0, stagnant=0;
+    // 精英池：保留不同线索数/多集合数/总雷数特征的强者，避免卡在单一局部最优上。
+    const elite=[];
+    const maxElite=8;
+    function updateElite(entry) {
+      if(!entry?.board || !entry?.wallMetrics || !entry?.wallStep) return;
+      const m=entry.wallMetrics;
+      const floor=(best?.wallMetrics?.score??0)-48;
+      if(elite.length>=maxElite && m.score<floor && m.clues<(best?.wallMetrics?.clues??0) && m.sets<(best?.wallMetrics?.sets??0)) return;
+      const tag=`${m.clues}:${m.sets}:${Number(m.usesTotal)}`;
+      const dup=elite.findIndex(e=>`${e.wallMetrics.clues}:${e.wallMetrics.sets}:${Number(e.wallMetrics.usesTotal)}`===tag);
+      if(dup>=0) {
+        if(compareWallMetrics(m,elite[dup].wallMetrics)>0) elite[dup]=entry;
+        return;
+      }
+      elite.push(entry);
+      if(elite.length>maxElite) {
+        elite.sort((a,b)=>compareWallMetrics(b.wallMetrics,a.wallMetrics));
+        // 保护当前线索最多与多集合最多的种子不被分数淘汰。
+        const keep=new Set([0]);
+        let maxC=0, maxS=0;
+        for(let i=1;i<elite.length;i++) {
+          if(elite[i].wallMetrics.clues>elite[maxC].wallMetrics.clues) maxC=i;
+          if(elite[i].wallMetrics.sets>elite[maxS].wallMetrics.sets) maxS=i;
+        }
+        keep.add(maxC); keep.add(maxS);
+        for(let i=elite.length-1;i>=0 && elite.length>maxElite;i--) if(!keep.has(i)) elite.splice(i,1);
+      }
+    }
 
     function consider(result,k,route) {
       if(!result?.board || !result?.wallMetrics || !result?.wallStep) return null;
@@ -322,8 +215,11 @@ function makeGenerationWall(deps) {
       if(seen.size>=4096) seen.delete(seen.values().next().value);
       seen.add(key);
       passed++;
+      const entry={...result,tried:k,passed,constructed,route};
+      updateElite(entry);
       if(!best || compareWallMetrics(result.wallMetrics,best.wallMetrics)>0) {
-        best={...result,tried:k,passed,constructed,route};
+        best=entry;
+        stagnant=0;
         return best;
       }
       return null;
@@ -332,7 +228,7 @@ function makeGenerationWall(deps) {
     let refGen, refLevel=targetLayer===2?'integer':targetLayer===1?'weighted':'dense', denseBox;
     function pullDenseOpening(id) {
       if(!denseOpeningSearch) return null;
-      const maxPeak=Math.min(16,Math.max(8,Math.floor(Math.min(w,h)*1.2)));
+      const maxPeak=Math.min(18,Math.max(8,Math.floor(Math.min(w,h)*1.3)));
       if(!denseBox) {
         const peak=best?Math.min(maxPeak,Math.max(8,(best.wallMetrics?.clues??6)+1+r(3))):Math.min(maxPeak,7+r(6));
         denseBox={next:denseOpeningSearch({w,h},ns,near,id^0xde45e,peak,peak,40,true),rounds:0};
@@ -353,53 +249,106 @@ function makeGenerationWall(deps) {
         const next=refGen.next();
         if(next.done) {refGen=undefined;return null;}
         if(next.value?.board) {refGen=undefined;return next.value.board;}
-        if(next.value?.tried>=12) {refGen=undefined;return null;}
+        if(next.value?.tried>=10) {refGen=undefined;return null;}
       }
       return null;
     }
 
-    // 在当前最佳城墙上扩建（含切片局）：紧贴活跃推理前沿叠第二核心/高密簇、隐藏线索迫使引入总雷数，或揭开边界问号格。
-    function tryAmplifyBest(id,localR,minScore,k) {
-      if(!best) return null;
-      const {board}=best;
-      if(localR(best.wallMetrics?.usesTotal?4:2)===0) {
+    // 在精英池局面上扩建：隐藏线索迫使引入总雷数、揭开问号增高多集合、变异前沿雷位、叠第二核心/密簇。
+    function tryAmplifyFrom(base,id,localR,minScore,k) {
+      if(!base) return null;
+      const {board}=base;
+      const srcList=(base.wallStep?.sources??[]).filter(v=>v>=0);
+      const srcSet=new Set(srcList);
+      const op=localR(100);
+      // 仅在长时间停滞且已有高线索精英种子时启用昂贵的 escalate 重试，避免常规扩建被单次验证拖慢数秒。
+      const allowEsc=area>=100 && stagnant>=6 && (base.wallMetrics?.clues??0)>=9;
+
+      // Op A: 隐藏线索（可选同步在附近叠加耦合密簇搭桥）迫使引入总雷数。
+      if(op<(base.wallMetrics?.usesTotal?16:32)) {
+        if(targetLayer===1 && localR(2)===0 && srcList.length) {
+          const {used,clueCells,covered,bombs,initialFlags}=occupancyOf(board);
+          const nextHidden=new Set(board.hidden??[]);
+          const cStar=srcList[localR(srcList.length)];
+          if(clueCells.has(cStar)) {
+            clueCells.delete(cStar);
+            nextHidden.add(cStar);
+            const anchorSet=new Set([cStar,...ns[cStar].filter(u=>covered.has(u)),...(base.wallStep?.safe??[]),...(base.wallStep?.mines??[])]);
+            const clusterTarget=2+localR(Math.max(2,Math.min(10,Math.floor(area*0.09))));
+            if(stampCluster(w,h,ns,localR,used,clueCells,covered,bombs,clusterTarget,true,anchorSet)) {
+              const sealed=buildSealedBoard(w,h,ns,clueCells,covered,bombs,id,initialFlags);
+              if(sealed) {
+                const mergedHidden=new Set([...(sealed.hidden??[]),...nextHidden]);
+                constructed++;
+                const res=extractBestStep({...sealed,hidden:mergedHidden},targetLayer,filters,minScore,allowEsc);
+                if(res) return res;
+              }
+            }
+          }
+        }
         constructed++;
-        const hid=tryHideClueForTotal({...board,seed:id},targetLayer,filters,minScore,localR,best.wallStep?.sources);
+        const hid=tryHideClueForTotal({...board,seed:id},targetLayer,filters,minScore,localR,srcList,3);
         if(hid) return hid;
       }
-      if(board.hidden?.size && (localR(3)===0 || (filters.requireTotal && localR(2)===0))) {
+
+      // Op B: 揭开靠近活跃核心前沿的问号格，直接推高多集合数。
+      if(board.hidden?.size && (op<52 || (filters.requireTotal && localR(2)===0))) {
         const hiddenList=[...board.hidden];
-        const srcSet=new Set((best.wallStep?.sources??[]).filter(v=>v>=0));
         const nearSrc=hiddenList.filter(v=>ns[v].some(u=>srcSet.has(u) || ns[u].some(x=>srcSet.has(x))));
-        const pool=nearSrc.length && localR(2)===0 ? nearSrc : hiddenList;
+        const highOverlap=nearSrc.filter(v=>ns[v].filter(u=>!board.opening?.includes(u) || board.initialFlags?.includes(u)).length>=2);
+        const pool=highOverlap.length && localR(2)===0 ? highOverlap : nearSrc.length && localR(3)!==0 ? nearSrc : hiddenList;
         const nextHidden=new Set(board.hidden);
         const flipCount=Math.min(pool.length,1+localR(3));
         for(let i=0;i<flipCount;i++) nextHidden.delete(pool[localR(pool.length)]);
         constructed++;
-        return extractBestStep({...board,hidden:nextHidden,seed:id},targetLayer,filters,minScore);
+        return extractBestStep({...board,hidden:nextHidden,seed:id},targetLayer,filters,minScore,allowEsc);
       }
+
       const {used,clueCells,covered,bombs,initialFlags}=occupancyOf(board);
+      const anchorSet=new Set([...srcList,...(base.wallStep?.safe??[]),...(base.wallStep?.mines??[])]);
+
+      // Op C: 加权模式定向变异 — 翻转 1～2 格前沿雷位探索更大的不可约加权核心。
+      if(targetLayer===1 && op>=82 && covered.size>=4) {
+        const nearCovered=[...covered].filter(v=>ns[v].some(u=>srcSet.has(u)));
+        const pool=nearCovered.length?nearCovered:[...covered];
+        const nextBombs=bombs.slice();
+        const flips=1+localR(2);
+        for(let i=0;i<flips;i++) {
+          const cell=pool[localR(pool.length)];
+          if(!initialFlags?.includes(cell)) nextBombs[cell]=!nextBombs[cell];
+        }
+        const sealed=buildSealedBoard(w,h,ns,clueCells,covered,nextBombs,id,initialFlags);
+        if(sealed) {
+          constructed++;
+          const res=extractBestStep({...sealed,hidden:new Set(board.hidden??[])},targetLayer,filters,minScore,allowEsc);
+          if(res) return res;
+        }
+      }
+
+      // Op D: 叠第二高阶核心或紧贴活跃核心的密簇。
       const tight=k%2===0, pick=localR(3);
-      const anchorSet=new Set([...(best.wallStep?.sources??[]).filter(v=>v>=0),...(best.wallStep?.safe??[]),...(best.wallStep?.mines??[])]);
       let added=false;
       if(targetLayer===2 && pick<2 && rawIntModules.length) {
         const i=hardIntIdx.length && localR(3)!==0 ? hardIntIdx[localR(hardIntIdx.length)] : localR(rawIntModules.length);
         const entry=getIntEntry(i);
         if(entry.vals.length) added=stampJunction(w,h,ns,entry.cat,entry.vals[localR(entry.vals.length)],localR,used,clueCells,covered,bombs,true,tight);
       } else if(targetLayer===1 && pick<2 && weightedCount) {
-        added=stampWeightedCore(w,h,ns,localR,used,clueCells,covered,bombs,weightedCount,tight);
+        added=stampWeightedCore(w,h,ns,localR,used,clueCells,covered,bombs,weightedCount,tight,topWeightedIdx,eliteWeightedIdx);
       }
-      if(!added) added=stampCluster(w,h,ns,localR,used,clueCells,covered,bombs,2+localR(Math.max(2,Math.min(7,Math.floor(area*0.1)))),true,anchorSet);
+      const clusterMax=Math.max(2,Math.min(12,Math.floor(area*0.12)));
+      if(!added) added=stampCluster(w,h,ns,localR,used,clueCells,covered,bombs,2+localR(clusterMax),true,anchorSet);
       if(!added) return null;
       const sealed=buildSealedBoard(w,h,ns,clueCells,covered,bombs,id,initialFlags);
       if(!sealed) return null;
       constructed++;
-      return extractBestStep(sealed,targetLayer,filters,minScore);
+      return extractBestStep(sealed,targetLayer,filters,minScore,allowEsc);
     }
 
+    const preferTopCore=targetLayer===1 && (w>=10 && h>=10);
     for(let k=1;;k++) {
       const id=r(4294967296), localR=random(id^0x77a11);
       const minScore=best?.wallMetrics?.score??-Infinity;
+      const eliteFloor=minScore-45;
       let candidate=null, route='wall';
 
       const probeTotal=(src,routeName)=>{
@@ -419,57 +368,66 @@ function makeGenerationWall(deps) {
       if(targetLayer===2) {
         if((best && k%4===0) || (hardFilter && k>=6 && k%6===0)) {
           const refBoard=pullRefBoard(id);
-          if(refBoard) {rawForTotal=refBoard;constructed++;candidate=extractBestStep(refBoard,2,filters,minScore);}
+          if(refBoard) {rawForTotal=refBoard;constructed++;candidate=extractBestStep(refBoard,2,filters,eliteFloor,false);}
           route='wall-integer-splice';
+        } else if(w>=10 && h>=10 && eliteWeightedIdx.length && k%5===0) {
+          const used=new Uint8Array(area), clueCells=new Set(), covered=new Set(), bombs=Array(area).fill(false);
+          if(stampWeightedCore(w,h,ns,localR,used,clueCells,covered,bombs,weightedCount,false,topWeightedIdx,eliteWeightedIdx)) {
+            const sealed=buildSealedBoard(w,h,ns,clueCells,covered,bombs,id);
+            if(sealed) {rawForTotal=sealed;constructed++;candidate=extractBestStep(sealed,2,filters,eliteFloor,false);}
+          }
+          route='wall-integer-core';
         } else {
           const pair=nextIntPair((!!best || hardFilter) && k%2===1);
           if(pair) {
             const used=new Uint8Array(area), clueCells=new Set(), covered=new Set(), bombs=Array(area).fill(false);
             if(stampJunction(w,h,ns,pair.cat,pair.val,localR,used,clueCells,covered,bombs,pair.shuffleBombs)) {
-              // 首局命中后、筛选更高或放置 k≥5 核心时耦合第二模块/邻接簇，防止总雷数直接降层并推高复杂度。
               if((best && k%2===0) || hardFilter || (pair.cat.owners.length>=5 && localR(2)===0)) {
                 const tight=k%4===0;
                 const extraIdx=hardIntIdx.length && localR(2)===0 ? hardIntIdx[localR(hardIntIdx.length)] : localR(rawIntModules.length);
                 const entry=getIntEntry(extraIdx);
                 if(!entry.vals.length || !stampJunction(w,h,ns,entry.cat,entry.vals[localR(entry.vals.length)],localR,used,clueCells,covered,bombs,true,tight)) {
-                  stampCluster(w,h,ns,localR,used,clueCells,covered,bombs,2+localR(4),true);
+                  stampCluster(w,h,ns,localR,used,clueCells,covered,bombs,2+localR(Math.min(8,Math.max(4,Math.floor(area*0.06)))),true);
                 }
               }
               const sealed=buildSealedBoard(w,h,ns,clueCells,covered,bombs,id);
-              if(sealed) {rawForTotal=sealed;constructed++;candidate=extractBestStep(sealed,2,filters,minScore);}
+              if(sealed) {rawForTotal=sealed;constructed++;candidate=extractBestStep(sealed,2,filters,eliteFloor,false);}
             }
           }
           route='wall-integer';
         }
       } else if(targetLayer===1) {
-        if((best || hardFilter) && k>=6 && k%6===0) {
+        // 最高线索档核心（如 12 线索）验证仅需 ~200ms 且可产出 9～10 线索 / 5～6 多集合（分值 325～358），
+        // 远强且远快于 pullRefBoard 的整局生成（0.8～3.3s，7～8 线索）；保留低频 pullRefBoard 作为多样性来源。
+        const refEvery=preferTopCore?18:6;
+        if(k>=refEvery && k%refEvery===0) {
           const refBoard=pullRefBoard(id);
-          if(refBoard) {rawForTotal=refBoard;constructed++;candidate=extractBestStep(refBoard,1,filters,minScore);}
+          if(refBoard) {rawForTotal=refBoard;constructed++;candidate=extractBestStep(refBoard,1,filters,eliteFloor,false);}
           route='wall-weighted-gen';
         } else {
           const used=new Uint8Array(area), clueCells=new Set(), covered=new Set(), bombs=Array(area).fill(false);
-          if(stampWeightedCore(w,h,ns,localR,used,clueCells,covered,bombs,weightedCount)) {
-            // 首局命中后全尺寸尝试双核心叠加（含紧邻耦合）或邻接线索簇融合，突破单核心模板上限。
-            if((best || hardFilter) && k%2===0) {
-              const tight=k%4===0;
-              if(!stampWeightedCore(w,h,ns,localR,used,clueCells,covered,bombs,weightedCount,tight)) {
-                stampCluster(w,h,ns,localR,used,clueCells,covered,bombs,2+localR(5),true);
+          const useTop=(best || hardFilter || preferTopCore) ? topWeightedIdx : null;
+          const useElite=(best || hardFilter || preferTopCore) ? eliteWeightedIdx : null;
+          if(stampWeightedCore(w,h,ns,localR,used,clueCells,covered,bombs,weightedCount,false,useTop,useElite)) {
+            if((((best?.wallMetrics?.clues??0)>=8) || hardFilter) && k%4===0) {
+              if(!stampWeightedCore(w,h,ns,localR,used,clueCells,covered,bombs,weightedCount,true,useTop,useElite)) {
+                stampCluster(w,h,ns,localR,used,clueCells,covered,bombs,2+localR(Math.min(8,Math.max(4,Math.floor(area*0.05)))),true);
               }
             }
             const sealed=buildSealedBoard(w,h,ns,clueCells,covered,bombs,id);
-            if(sealed) {rawForTotal=sealed;constructed++;candidate=extractBestStep(sealed,1,filters,minScore);}
+            if(sealed) {rawForTotal=sealed;constructed++;candidate=extractBestStep(sealed,1,filters,eliteFloor,false);}
           }
           route='wall-weighted';
         }
       } else {
         if(k>=8 && k%8===0) {
           const refBoard=pullRefBoard(id);
-          if(refBoard) {rawForTotal=refBoard;constructed++;candidate=extractBestStep(refBoard,0,filters,minScore);}
+          if(refBoard) {rawForTotal=refBoard;constructed++;candidate=extractBestStep(refBoard,0,filters,eliteFloor,false);}
           route='wall-linear-dense';
         } else {
           const useDense=k%2===0 && denseOpeningSearch;
           const raw=useDense ? pullDenseOpening(id) : buildPlusOneCandidate(p,ns,id,k,localR,near);
-          if(raw) {rawForTotal=raw;constructed++;candidate=extractBestStep(raw,0,filters,minScore);}
+          if(raw) {rawForTotal=raw;constructed++;candidate=extractBestStep(raw,0,filters,eliteFloor,false);}
           route=useDense?'wall-linear-overlap':'wall-linear';
         }
       }
@@ -477,9 +435,13 @@ function makeGenerationWall(deps) {
 
       const upgraded=consider(candidate,k,route);
       if(upgraded) yield {board:upgraded.board,report:upgraded.report,wallStep:upgraded.wallStep,wallMetrics:upgraded.wallMetrics,tried:k,passed,constructed,route:upgraded.route};
+      else if(best) stagnant++;
 
-      if(best && (k%2===0 || k%3===0)) {
-        const amp=tryAmplifyBest(id^0x31a,localR,minScore,k);
+      const shouldAmp=best && (targetLayer===1 && preferTopCore && (best.wallMetrics?.clues??0)<8 ? k%5===0 :
+        (k%2===0 || k%3===0 || (targetLayer===1 && stagnant>=2)));
+      if(shouldAmp) {
+        const base=elite.length>1 && localR(3)!==0 ? elite[localR(elite.length)] : best;
+        const amp=tryAmplifyFrom(base,id^0x31a,localR,eliteFloor,k);
         const ampUp=consider(amp,k,route+'-amp');
         if(ampUp) yield {board:ampUp.board,report:ampUp.report,wallStep:ampUp.wallStep,wallMetrics:ampUp.wallMetrics,tried:k,passed,constructed,route:ampUp.route};
       }

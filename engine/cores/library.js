@@ -47,8 +47,19 @@ function makeCoreLibrary(blocks=[]) {
     if(!parsed.has(text)) parsed.set(text,parse(text));
     return parsed.get(text);
   }
+  const clueCounts=new Map();
+  function clues(layer,index) {
+    const text=listOf(layer)[index];
+    if(text===undefined) return 0;
+    if(!clueCounts.has(text)) {
+      let n=0;
+      for(let i=0;i<text.length;i++) if(text.charCodeAt(i)===48) n++;
+      clueCounts.set(text,n);
+    }
+    return clueCounts.get(text);
+  }
   const count=layer=>layers.get(layer)?.size??0;
-  return {template,count,parse,canonical,blocks:()=>names.slice()};
+  return {template,count,clues,parse,canonical,blocks:()=>names.slice()};
 }
 
 if(typeof module!=='undefined') module.exports=makeCoreLibrary;

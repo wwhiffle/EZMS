@@ -96,8 +96,8 @@ function makeGenerationFlow({$,engine,readDimensions,getGame,isAuto,isProofVisib
         return;
       }
       const choice=$('wallMethod')?.value??'random';
-      const minClues=Math.max(3,Math.min(30,Number($('wallMinClues')?.value)||3));
-      const minSets=Math.max(0,Math.min(20,Number($('wallMinSets')?.value)||0));
+      const minClues=Math.max(3,Math.min(60,Number($('wallMinClues')?.value)||3));
+      const minSets=Math.max(0,Math.min(60,Number($('wallMinSets')?.value)||0));
       const requireTotal=!!$('wallRequireTotal')?.checked;
       const pool=[0,1,2];
       const chosen=choice==='random' ? pool[randomSeed()%pool.length] : Number(choice);

@@ -90,7 +90,7 @@ function makeInferenceCertificate() {
   }
 
   // 求钉死 target（取值 value）的单个加权和推导；不存在或规模超限时返回 null。
-  function certificateProof(rows,target,value,{maxRows=32,maxRegions=96}={}) {
+  function certificateProof(rows,target,value,{maxRows=48,maxRegions=160}={}) {
     const used=relevantRows(rows,target);
     if(!used.some(row=>row.vs.includes(target)) || used.length>maxRows) return null;
     const signature=new Map();
@@ -195,8 +195,6 @@ function makeInferenceCertificate() {
     if(d[Q]!==(value?1:-1)) return 2;
     const holds=c=>list.every((_,j)=>j===Q ? d[j]*c[j]>=1-1e-9 : d[j] ? d[j]*c[j]>=-1e-9 : Math.abs(c[j])<1e-9);
     const coefficients=w=>list.map(({rows})=>rows.reduce((s,i)=>s+w[i],0));
-    const closeAt=Array.from({length:k},()=>[]);
-    list.forEach((region,j)=>closeAt[Math.max(...region.rows)].push(j));
     // 先解线性规划：无解时不存在任何证书（±1 证书也是可行解），恰为 ±1 时已得到 ±1 证书，两种情形都不必搜索；
     // 结论与先搜索后解规划相同。
     const bound=list.map((_,j)=>j).filter(j=>d[j]);
@@ -212,32 +210,123 @@ function makeInferenceCertificate() {
     if(solved.status!=='optimal') return 2;
     const real=used.map((_,i)=>solved.x[i]-solved.x[k+i]);
     if(real.every(x=>Math.abs(x)<1e-7 || Math.abs(Math.abs(x)-1)<1e-7) && holds(coefficients(real))) return 0;
-    // 各区域的系数和随线索权重增量维护，检查区域时不再逐条重加；搜索顺序与节点数不变。
-    const w=new Int8Array(k), sum=new Int32Array(list.length), regionsOf=Array.from({length:k},()=>[]);
+    // 各区域的系数约束在 {-1, 0, +1} 域上做精确界一致性传播，并按 MRV + 最大度选变元分支。
+    // 结论与朴素全量搜索完全等价，但在包含桥梁/总雷数替代的 15～40+ 线索系统上可把指数搜索降为线性级。
+    const regionsOf=Array.from({length:k},()=>[]);
     list.forEach((region,j)=>{for(const i of region.rows) regionsOf[i].push(j);});
-    const setWeight=(i,x)=>{
-      const delta=x-w[i];
-      if(delta) for(const j of regionsOf[i]) sum[j]+=delta;
-      w[i]=x;
-    };
-    const closed=j=>{
-      const c=sum[j];
-      return j===Q ? d[j]*c>=1 : d[j] ? d[j]*c>=0 : c===0;
-    };
+    const minVal=m=>m&1?-1:m&2?0:1;
+    const maxVal=m=>m&4?1:m&2?0:-1;
+    const popCount=m=>(m&1)+((m>>1)&1)+((m>>2)&1);
+    const loBound=new Int8Array(k), hiBound=new Int8Array(k);
+    const dom=new Uint8Array(k).fill(7), trailIdx=new Int16Array(k*4), trailMask=new Uint8Array(k*4);
+    let trailLen=0;
+    const qCap=list.length+1;
+    const queue=new Int16Array(qCap), inQueue=new Uint8Array(list.length);
     let nodes=0, plain=false;
-    (function search(i) {
-      if(plain || ++nodes>cap) return;
-      if(i===k) {plain=true;return;}
-      const closing=closeAt[i];
-      for(const x of [0,1,-1]) {
-        setWeight(i,x);
-        let ok=true;
-        for(const j of closing) if(!closed(j)) {ok=false;break;}
-        if(ok) search(i+1);
-        if(plain) return;
+    function undo(mark) {
+      while(trailLen>mark) {
+        trailLen--;
+        dom[trailIdx[trailLen]]=trailMask[trailLen];
       }
-      setWeight(i,0);
-    })(0);
+    }
+    function enqueue(j,q) {
+      if(inQueue[j]) return;
+      inQueue[j]=1;
+      queue[q.end]=j;
+      if(++q.end===qCap) q.end=0;
+    }
+    function narrow(i,newMask,q) {
+      const old=dom[i];
+      if(newMask===old) return true;
+      if(!newMask) return false;
+      trailIdx[trailLen]=i;
+      trailMask[trailLen]=old;
+      trailLen++;
+      dom[i]=newMask;
+      for(const j of regionsOf[i]) enqueue(j,q);
+      return true;
+    }
+    function clearQ(q) {
+      while(q.head!==q.end) {
+        inQueue[queue[q.head]]=0;
+        if(++q.head===qCap) q.head=0;
+      }
+    }
+    function propagate(q) {
+      while(q.head!==q.end) {
+        const j=queue[q.head];
+        if(++q.head===qCap) q.head=0;
+        inQueue[j]=0;
+        const rows=list[j].rows, dj=d[j];
+        let totalMin=0, totalMax=0;
+        for(let p=0;p<rows.length;p++) {
+          const i=rows[p], m=dom[i], lo=minVal(m), hi=maxVal(m);
+          loBound[i]=lo; hiBound[i]=hi;
+          totalMin+=lo; totalMax+=hi;
+        }
+        const req=j===Q?dj:0;
+        if(dj===0) {
+          if(totalMin>0 || totalMax<0) {clearQ(q);return false;}
+        } else if(dj===1) {
+          if(totalMax<req) {clearQ(q);return false;}
+        } else {
+          if(totalMin>req) {clearQ(q);return false;}
+        }
+        for(let p=0;p<rows.length;p++) {
+          const i=rows[p], m=dom[i];
+          if(!(m&(m-1))) continue;
+          const restMin=totalMin-loBound[i], restMax=totalMax-hiBound[i];
+          let allowed=m;
+          if(dj===0) {
+            const needLo=-restMax, needHi=-restMin;
+            if(needLo>-1) allowed&=~1;
+            if(needLo>0) allowed&=~2;
+            if(needHi<1) allowed&=~4;
+            if(needHi<0) allowed&=~2;
+          } else if(dj===1) {
+            const needLo=req-restMax;
+            if(needLo>-1) allowed&=~1;
+            if(needLo>0) allowed&=~2;
+          } else {
+            const needHi=req-restMin;
+            if(needHi<1) allowed&=~4;
+            if(needHi<0) allowed&=~2;
+          }
+          if(allowed!==m) {
+            if(!narrow(i,allowed,q)) {clearQ(q);return false;}
+            const nlo=minVal(allowed), nhi=maxVal(allowed);
+            totalMin+=nlo-loBound[i]; totalMax+=nhi-hiBound[i];
+            loBound[i]=nlo; hiBound[i]=nhi;
+          }
+        }
+      }
+      return true;
+    }
+    const initQ={head:0,end:0};
+    for(let j=0;j<list.length;j++) enqueue(j,initQ);
+    const validInit=propagate(initQ);
+    function search() {
+      if(plain || ++nodes>cap) return;
+      let pick=-1, bestSize=4, bestDeg=-1;
+      for(let i=0;i<k;i++) {
+        const m=dom[i], sz=popCount(m);
+        if(sz===1) continue;
+        const deg=regionsOf[i].length;
+        if(sz<bestSize || sz===bestSize && deg>bestDeg) {pick=i;bestSize=sz;bestDeg=deg;if(sz===2 && deg===list.length) break;}
+      }
+      if(pick<0) {plain=true;return;}
+      const m=dom[pick];
+      // 保持先试 0、+1、-1 的顺序。
+      for(const bit of [2,4,1]) {
+        if(!(m&bit)) continue;
+        const mark=trailLen;
+        const q={head:0,end:0};
+        if(narrow(pick,bit,q) && propagate(q)) search();
+        undo(mark);
+        if(plain || nodes>cap) return;
+      }
+    }
+    if(validInit) search();
     if(plain) return 0;
     const capped=nodes>cap;
 

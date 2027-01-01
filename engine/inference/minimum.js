@@ -37,8 +37,8 @@ function makeInferenceMinimum(deps) {
     const pieceTotals=new Map(), piecePlacements=new Map();
     const pieceKey=local=>local.map(row=>row.source).sort((a,b)=>a-b).join(',');
     function separated(equations,totalRow) {
-      // 只用于宽边界：小局面沿用原搜索，结果与预算消耗都不变。
-      if(!transferCounts || targetOutsideUnknown || equations.length<2 || !isWideFrontier(frontier.size)) return;
+      // 宽边界或线索较多（≥10）且分成多片时启用分量雷数和 DP，避免在多组不相连线索上指数爆搜。
+      if(!transferCounts || targetOutsideUnknown || equations.length<2 || (!isWideFrontier(frontier.size) && equations.length<10)) return;
       const parts=clueComponents(equations);
       if(parts.length<2) return;
       const home=parts.find(({cells})=>cells.includes(target));

@@ -25,8 +25,8 @@ const generationMarkup = {
           </select>
         </label>
         <label class="wall-option" title="要求这一步的最少线索证明必须用到总雷数"><input id="wallRequireTotal" type="checkbox">必须涉及总雷数</label>
-        <label class="wall-option" title="筛选本步最少线索数不低于该值的局面">最少线索<input id="wallMinClues" type="number" min="3" max="30" value="3"></label>
-        <label class="wall-option" title="筛选本步多集合数不低于该值的局面">最少多集合<input id="wallMinSets" type="number" min="0" max="20" value="0"></label>
+        <label class="wall-option" title="筛选本步最少线索数不低于该值的局面">最少线索<input id="wallMinClues" type="number" min="3" max="60" value="3"></label>
+        <label class="wall-option" title="筛选本步多集合数不低于该值的局面">最少多集合<input id="wallMinSets" type="number" min="0" max="60" value="0"></label>
       </div>
     </form>
 `,
