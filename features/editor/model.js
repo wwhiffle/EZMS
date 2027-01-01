@@ -1,10 +1,16 @@
 // 编辑器的局面变换。返回操作结果，交由应用处理提示和重绘。
 function makeEditorModel({engine,seeds,gameModel}) {
   let draft, parkedGame;
-  function resize(game,{w,h},blank) {
+  const cropEdges={
+    top:(old,n)=>({w:old.w,h:old.h-n,x0:0,y0:n}),
+    bottom:(old,n)=>({w:old.w,h:old.h-n,x0:0,y0:0}),
+    left:(old,n)=>({w:old.w-n,h:old.h,x0:n,y0:0}),
+    right:(old,n)=>({w:old.w-n,h:old.h,x0:0,y0:0})
+  };
+  function transform(game,{w,h,x0=0,y0=0},blank) {
     const old=game.board, translate=i=>{
-      const x=i%old.w, y=Math.floor(i/old.w);
-      return x<w && y<h ? y*w+x : -1;
+      const x=i%old.w-x0, y=Math.floor(i/old.w)-y0;
+      return x>=0 && x<w && y>=0 && y<h ? y*w+x : -1;
     };
     const bits=Array(w*h).fill(0);
     if(!blank) for(let i=0;i<old.bombs.length;i++) {
@@ -28,6 +34,18 @@ function makeEditorModel({engine,seeds,gameModel}) {
       return at>=0 ? [[at,note]] : [];
     }));
     return next;
+  }
+  function resize(game,{w,h},blank) {
+    return transform(game,{w,h},blank);
+  }
+  function crop(game,edge,count) {
+    const compute=Object.hasOwn(cropEdges,edge) ? cropEdges[edge] : null;
+    if(!compute) throw Error('请选择有效的删除方向。');
+    if(!Number.isSafeInteger(count) || count<1) throw Error('删除数量须为正整数。');
+    const isRow=edge==='top' || edge==='bottom';
+    const rect=compute(game.board,count);
+    if(rect.w<1 || rect.h<1) throw Error(`至少保留 1 ${isRow?'行':'列'}（当前共 ${isRow?game.board.h:game.board.w} ${isRow?'行':'列'}）。`);
+    return transform(game,rect,false);
   }
 
   function edit(g,i,tool,value) {
@@ -83,7 +101,7 @@ function makeEditorModel({engine,seeds,gameModel}) {
     return valid;
   }
 
-  return {resize,edit,setMineCount,get draft() {return draft;},set draft(position) {draft=position;},
+  return {resize,crop,edit,setMineCount,get draft() {return draft;},set draft(position) {draft=position;},
     get parkedGame() {return parkedGame;},set parkedGame(position) {parkedGame=position;}};
 }
 

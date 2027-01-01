@@ -6,6 +6,18 @@ const editorMarkup = {
       <label>宽度<input id="editWidth" type="number" min="1" value="5" required></label>
       <label>高度<input id="editHeight" type="number" min="1" value="5" required></label>
       <div class="form-actions"><button type="submit">调整尺寸</button><button id="blankPosition" type="button">新建空白</button><button id="copyGamePosition" type="button">从游戏复制</button></div>
+      <div class="editor-crop" role="group" aria-label="删除边缘行列">
+        <label class="inline-field">方向
+          <select id="cropEdge" aria-label="删除方向">
+            <option value="top">从上面</option>
+            <option value="bottom">从下面</option>
+            <option value="left">从左面</option>
+            <option value="right">从右面</option>
+          </select>
+        </label>
+        <label class="inline-field"><span id="cropCountLabel">行数</span><input id="cropCount" type="number" min="1" value="1" aria-label="删除行数或列数"></label>
+        <button id="cropPosition" type="button">删除行</button>
+      </div>
     </form>
 `,
   'play-position': `

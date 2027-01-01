@@ -34,6 +34,21 @@ function makeEditorController({$,element,icon,editorModel,gameModel,view,seeds,g
     say(blank?'已新建空白局面。':'已调整棋盘尺寸。');
   }
 
+  const edgeNames={top:'上面',bottom:'下面',left:'左面',right:'右面'};
+  function cropDraft() {
+    if(!isEditing() || gameRequests.busy || !getGame()) return;
+    const edge=$('cropEdge').value, count=$('cropCount').valueAsNumber;
+    const isRow=edge==='top' || edge==='bottom';
+    try {
+      const next=editorModel.crop(getGame(),edge,count);
+      mountDraft(positionGame(next));
+      say(`已从${edgeNames[edge]}删除 ${count} ${isRow?'行':'列'}（当前 ${next.board.w}×${next.board.h}）。`);
+    } catch(error) {
+      $('cropCount').focus();
+      say(error instanceof RangeError?'浏览器无法分配此棋盘，请缩小尺寸。':error.message,'error');
+    }
+  }
+
   function activateCell(i,marking) {
     editCell(i,marking?'flag':getGame().numbers?'number':editTool);
   }
@@ -93,6 +108,9 @@ function makeEditorController({$,element,icon,editorModel,gameModel,view,seeds,g
   $('editMode').onclick=()=>switchMode(true);
   $('editorSettings').onsubmit=e=>{e.preventDefault();resizeDraft(false);};
   $('blankPosition').onclick=()=>resizeDraft(true);
+  if($('cropEdge')) $('cropEdge').onchange=()=>view.syncCropLabels?.(getGame(),gameRequests.busy);
+  if($('cropPosition')) $('cropPosition').onclick=cropDraft;
+  if($('cropCount')) $('cropCount').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();cropDraft();}});
   $('copyGamePosition').onclick=()=>{
     if(!editorModel.parkedGame) return;
     mountDraft(positionGame(copyPosition(editorModel.parkedGame)));

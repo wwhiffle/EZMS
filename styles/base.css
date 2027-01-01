@@ -49,6 +49,11 @@ input:disabled, select:disabled { color: var(--muted); background: #eaf0f8; }
 .mode-switch, .position-tools, .edit-tools, .dialog-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .position-tools { margin-top: 10px; }
 .editor-settings .form-actions { flex-wrap: wrap; }
+.editor-crop { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.editor-crop .inline-field { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.editor-crop select { width: auto; min-width: 86px; }
+.editor-crop input[type="number"] { width: 64px; }
+.editor-crop button { white-space: nowrap; }
 .edit-tools { flex-basis: 100%; }
 dialog { width: min(540px, calc(100% - 24px)); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); }
 dialog::backdrop { background: #192d4866; }
