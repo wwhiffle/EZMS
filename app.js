@@ -79,6 +79,10 @@
     boardView.mount(game);
     if(!game) {controls();return;}
     render(); controls();
+    if(!editing && game && !game.preview) {
+      if(game.state==='won') autoSave?.clear();
+      else if(game.state==='playing') autoSave?.saveNow(game);
+    }
     if(keepView) return;
     boardView.scrollToFocus(game);
     feedback.visual('board',$('board'));
@@ -113,6 +117,7 @@
       updateProofPreview();
     }
     if(pure) updatePurePanel();
+    if(!editing && game && !game.preview && game.state==='playing') autoSave?.scheduleSave(()=>editing?editorModel.parkedGame:game);
   }
 
   // pure 信息栏：棋盘规格与雷数、开局种子、剩余雷数、错误点击次数和本轮进度，随每次重画更新；用时由计时器每 0.25 秒更新。
@@ -242,10 +247,15 @@
     compactReason:matchMedia('(max-width: 760px), (pointer: coarse) and (max-width: 1000px)'),
     makeLayout:options=>makeGameToolLayout({...options,radialLayout:makeRadialLayout(),proofLayout:proofWindowLayout})});
   const {clearHint,updateProofPreview,closeProof}=proof;
-  const round=makeRoundController({$,engine,gameModel,makeManualBatch,manualStepAction,gameRequests,getGame,isEditing,ready,generation,
+  const autoSave=!animation && !pure ? makeGameAutoSave({seeds,positionGame}) : undefined;
+  const saveCurrentGame=()=>{
+    const target=editing?editorModel.parkedGame:game;
+    if(target && !target.preview && !target.numbers && target.state==='playing') autoSave?.saveNow(target);
+  };
+  const round=makeRoundController({$,engine,gameModel,makeManualBatch,restoreManualMarks,manualStepAction,gameRequests,getGame,isEditing,ready,generation,
     proof,feedback,boardView,boardOverlays,updateOperationCard,historyControls:input.history,controls,render,say,dismissSearchResult,
     scheduleVerification,clearSelection,discardOpenedMarks,resetDraftTotals,prepareGame,mount,coord,
-    pacing:animation?{step:800,commit:800}:undefined,onFinish:()=>{boardView.celebrate(game);animationMode?.finished();pureMode?.finished();},
+    pacing:animation?{step:800,commit:800}:undefined,onFinish:()=>{autoSave?.clear();boardView.celebrate(game);animationMode?.finished();pureMode?.finished();},
     onEvent:(type,detail)=>pureMode?.handle(type,detail)});
   const {stopAuto,batchControls,updateSolveControl,showMarks}=round;
   // 动画模式用游戏本身的生成线程、开局和自动求解；生成线程最多两路，嵌入页面时不占满处理器。
@@ -285,8 +295,36 @@
       $('pureHint').disabled=$('pureSolveOne').disabled=locked;
     },100);
   }
+  function applyRestoredSettings(p) {
+    if(!p) return;
+    $('width').value=String(p.w);
+    $('height').value=String(p.h);
+    const levels={normal:'levelNormal',network:'levelNetwork',weighted:'levelWeighted',integer:'levelInteger',dense:'levelDense',wall:'levelWall'};
+    const id=levels[p.level];
+    if(id && $(id)) $(id).checked=true;
+    if(p.level==='wall') {
+      if(p.wallMethod && $('wallMethod')) $('wallMethod').value=p.wallMethod;
+      if($('wallRequireTotal')) $('wallRequireTotal').checked=!!p.wallRequireTotal;
+      if(p.wallMinClues && $('wallMinClues')) $('wallMinClues').value=String(p.wallMinClues);
+      if(p.wallMinSets!=null && $('wallMinSets')) $('wallMinSets').value=String(p.wallMinSets);
+    }
+    generationView.syncWallMethod();
+  }
+  if(autoSave) {
+    window.ezmsSaveGame=saveCurrentGame;
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden') saveCurrentGame();});
+    window.addEventListener('pagehide',saveCurrentGame);
+    window.addEventListener('beforeunload',saveCurrentGame);
+  }
   setInterval(time,250);
   controls();
+  const restored=autoSave?.load();
+  if(restored) {
+    applyRestoredSettings(restored.p);
+    mount(restored);
+    void round.restoreSavedMarks(restored);
+    say('已自动恢复上次未完成的棋局。','success');
+  }
   animationMode?.start();
   pureMode?.start();
 })();

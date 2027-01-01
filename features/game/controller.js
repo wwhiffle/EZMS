@@ -1,6 +1,6 @@
 'use strict';
 
-function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepAction,gameRequests,getGame,isEditing,ready,generation:generation,
+function makeRoundController({$,engine,gameModel,makeManualBatch,restoreManualMarks,manualStepAction,gameRequests,getGame,isEditing,ready,generation:generation,
   proof,feedback,boardView,boardOverlays,updateOperationCard,historyControls,controls,render,say,dismissSearchResult,
   scheduleVerification,clearSelection,discardOpenedMarks,resetDraftTotals:resetDraftTotals,prepareGame,mount,coord,pacing={step:250,commit:0},onFinish,onEvent=()=>{}}) {
   let auto=false, run=0, judgmentRequest, markedSent=false;
@@ -374,6 +374,15 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
     } finally { if (task === run) stopAuto(); }
   }
 
+  async function restoreSavedMarks(g) {
+    if(!restoreManualMarks || !g || g!==getGame() || !ready() || g.manual || !g.notes?.layers?.red?.size) return;
+    const task=run;
+    const judgment=await judge(g);
+    if(task!==run || g!==getGame() || !ready() || g.manual || judgment?.status!=='complete' || !g.notes.layers.red.size) return;
+    g.manual=restoreManualMarks(judgment.state,g.flags,targetsFor(g),g.notes)??null;
+    if(g.manual) render();
+  }
+
   $('expandPosition').onclick=async()=>{
     const g=getGame();
     if(!g || g.current?.status!=='blocked' || gameRequests.busy || generation.searching || auto) return;
@@ -429,7 +438,7 @@ function makeRoundController({$,engine,gameModel,makeManualBatch,manualStepActio
   $('commitMarks').onclick = () => {if(!auto) void commitBatch(getGame());};
   $('solve').onclick = solve;
   $('answers').onclick = toggleAnswers;
-  return {stopAuto,batchControls,updateSolveControl,solve,play,recordManual,judge,applyMoves,commit:commitBatch,showMarks,next,stageStep,get auto(){return auto;},get run(){return run;}};
+  return {stopAuto,batchControls,updateSolveControl,solve,play,recordManual,judge,applyMoves,commit:commitBatch,showMarks,next,stageStep,restoreSavedMarks,get auto(){return auto;},get run(){return run;}};
 }
 
 if(typeof module!=='undefined') module.exports=makeRoundController;

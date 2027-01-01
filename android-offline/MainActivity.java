@@ -1,10 +1,13 @@
 package site.keye3tuido.ezms.offline;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.res.AssetManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.webkit.JsResult;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -43,6 +46,23 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setMediaPlaybackRequiresUserGesture(true);
         webView.setBackgroundColor(Color.WHITE);
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                if (isFinishing() || isDestroyed()) {
+                    result.cancel();
+                    return true;
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message)
+                    .setPositiveButton("确定", (dialog, which) -> result.confirm())
+                    .setNegativeButton("取消", (dialog, which) -> result.cancel())
+                    .setOnCancelListener(dialog -> result.cancel())
+                    .show();
+                return true;
+            }
+        });
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -85,11 +105,12 @@ public final class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!isLocalAppUrl(Uri.parse(url))) return;
-                // 玩法指南在本应用内打开，方便按返回键回到游戏；隐藏在线仓库与 APK 下载链接。
+                // 让玩法指南、开源协议和动图原图均在应用内打开，方便按返回键回到游戏。
                 view.evaluateJavascript(
                     "(function(){"
-                        + "document.querySelectorAll('a[href=\"guide.html\"]').forEach(function(a){a.removeAttribute('target');});"
-                        + "document.querySelectorAll('.site-footer a[href=\"ezms.apk\"],.site-footer a[href^=\"https://github.com\"]').forEach(function(a){a.style.display='none';});"
+                        + "document.querySelectorAll('a[target=\"_blank\"]').forEach(function(a){"
+                        + "try{if(new URL(a.href,location.href).origin===location.origin)a.removeAttribute('target');}catch(e){}"
+                        + "});"
                         + "})();",
                     null
                 );
@@ -171,6 +192,22 @@ public final class MainActivity extends Activity {
         map.put("webp", "image/webp");
         map.put("txt", "text/plain");
         return map;
+    }
+
+    @Override
+    protected void onPause() {
+        if (webView != null) {
+            webView.evaluateJavascript("if(window.ezmsSaveGame)window.ezmsSaveGame();", null);
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        if (webView != null) {
+            webView.evaluateJavascript("if(window.ezmsSaveGame)window.ezmsSaveGame();", null);
+        }
+        super.onStop();
     }
 
     @Override
