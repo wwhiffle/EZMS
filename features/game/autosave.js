@@ -1,12 +1,41 @@
 'use strict';
 
-// 自动保存与恢复当前未完成的游戏进度（网页刷新与离线安卓版退出重开均有效）。
-function makeGameAutoSave({seeds,positionGame,storage,now=()=>Date.now(),timers=globalThis,key='ezms.autosave.v1',debounceMs=150}={}) {
+// 自动保存与手动存档（网页 localStorage 与安卓离线原生存储同步写入）。
+function makeGameAutoSave({seeds,positionGame,storage,now=()=>Date.now(),timers=globalThis,key='ezms.autosave.v1',manualKey='ezms.manualsave.v1',debounceMs=40}={}) {
   let pending, lastSaved=null;
 
-  function getStore() {
-    if(storage!==undefined) return storage;
-    try { return globalThis.localStorage??null; } catch { return null; }
+  function stores() {
+    if(storage!==undefined) return storage?[storage]:[];
+    const list=[];
+    try { if(globalThis.ezmsNativeStore) list.push(globalThis.ezmsNativeStore); } catch {}
+    try { if(globalThis.localStorage) list.push(globalThis.localStorage); } catch {}
+    return list;
+  }
+
+  function readSlot(slot) {
+    for(const store of stores()) {
+      try {
+        const value=store.getItem(slot);
+        if(value) return value;
+      } catch {}
+    }
+    return null;
+  }
+
+  function writeSlot(slot,value) {
+    let ok=false;
+    for(const store of stores()) {
+      try { store.setItem(slot,value); ok=true; } catch {}
+    }
+    return ok;
+  }
+
+  function removeSlot(slot) {
+    let ok=false;
+    for(const store of stores()) {
+      try { store.removeItem(slot); ok=true; } catch {}
+    }
+    return ok;
   }
 
   function clearTimer() {
@@ -16,12 +45,9 @@ function makeGameAutoSave({seeds,positionGame,storage,now=()=>Date.now(),timers=
     }
   }
 
-  function clear() {
-    clearTimer();
-    lastSaved=null;
-    const store=getStore();
-    if(!store) return false;
-    try { store.removeItem(key); return true; } catch { return false; }
+  function clear(slot=key) {
+    if(slot===key) { clearTimer(); lastSaved=null; }
+    return removeSlot(slot);
   }
 
   function sanitizeNotes(entries,visible,redSet) {
@@ -88,21 +114,29 @@ function makeGameAutoSave({seeds,positionGame,storage,now=()=>Date.now(),timers=
     return JSON.stringify(record);
   }
 
-  function saveNow(game) {
-    clearTimer();
-    const store=getStore();
-    if(!store) return false;
+  function saveTo(slot,game) {
+    if(!stores().length) return false;
     if(!game || game.preview || game.numbers) return false;
-    if(game.state==='won') return clear();
+    if(game.state==='won') return slot===key ? clear(key) : false;
     if(game.state!=='playing') return false;
     let payload;
     try { payload=serialize(game); } catch { return false; }
-    if(!payload || payload===lastSaved) return true;
-    try {
-      store.setItem(key,payload);
-      lastSaved=payload;
-      return true;
-    } catch { return false; }
+    if(!payload) return false;
+    if(slot===key && payload===lastSaved) return true;
+    if(!writeSlot(slot,payload)) return false;
+    if(slot===key) lastSaved=payload;
+    return true;
+  }
+
+  function saveNow(game) {
+    clearTimer();
+    return saveTo(key,game);
+  }
+
+  function saveManual(game) {
+    const ok=saveTo(manualKey,game);
+    if(ok) saveNow(game);
+    return ok;
   }
 
   function scheduleSave(getGame) {
@@ -113,23 +147,20 @@ function makeGameAutoSave({seeds,positionGame,storage,now=()=>Date.now(),timers=
     },debounceMs);
   }
 
-  function load() {
-    const store=getStore();
-    if(!store) return null;
-    let raw;
-    try { raw=store.getItem(key); } catch { return null; }
+  function loadSlot(slot) {
+    const raw=readSlot(slot);
     if(!raw) return null;
     try {
       const data=JSON.parse(raw);
       if(!data || data.v!==1 || typeof data.seed!=='string' || typeof data.originalSeed!=='string') {
-        clear(); return null;
+        clear(slot); return null;
       }
       const position=seeds.decode(data.seed);
       const original=seeds.decode(data.originalSeed);
-      if(position.numbers || original.numbers) { clear(); return null; }
+      if(position.numbers || original.numbers) { clear(slot); return null; }
       const size=position.visible.length;
       if(original.visible.length!==size || position.board.w!==original.board.w || position.board.h!==original.board.h) {
-        clear(); return null;
+        clear(slot); return null;
       }
       const redSet=new Set((position.notes[0]??[]).map(([cell])=>cell));
       position.notes[1]=sanitizeNotes(data.blue,position.visible,redSet);
@@ -140,7 +171,7 @@ function makeGameAutoSave({seeds,positionGame,storage,now=()=>Date.now(),timers=
       }
       const params=sanitizeParams(data.p);
       const game=positionGame(position,params);
-      if(game.state!=='playing') { clear(); return null; }
+      if(game.state!=='playing') { clear(slot); return null; }
       game.original=original.board;
       game.originalVisible=original.visible;
       game.originalFlags=original.flags;
@@ -153,15 +184,27 @@ function makeGameAutoSave({seeds,positionGame,storage,now=()=>Date.now(),timers=
       const wallStep=sanitizeWallStep(data.wallStep,size);
       if(wallStep) game.wallStep=wallStep;
       if(data.wallMetrics && typeof data.wallMetrics==='object') game.wallMetrics=data.wallMetrics;
-      lastSaved=raw;
+      if(slot===key) lastSaved=raw;
       return game;
     } catch {
-      clear();
+      clear(slot);
       return null;
     }
   }
 
-  return {key,saveNow,scheduleSave,load,clear,cancel:clearTimer};
+  return {
+    key,
+    manualKey,
+    saveNow,
+    saveManual,
+    scheduleSave,
+    load:()=>loadSlot(key),
+    loadManual:()=>loadSlot(manualKey),
+    hasManual:()=>!!readSlot(manualKey),
+    clear:()=>clear(key),
+    clearManual:()=>clear(manualKey),
+    cancel:clearTimer
+  };
 }
 
 if(typeof module!=='undefined') module.exports=makeGameAutoSave;

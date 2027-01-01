@@ -87,7 +87,10 @@ function makeGameFeedback(toggle) {
   const masterVolume=4;
   let context, output, resuming, nextMark=0, enabled=!!Audio;
   const pendingSounds=[], activeTones=new Set();
-  try { if(localStorage.getItem(preference)==='muted') enabled=false; }
+  try {
+    const saved=globalThis.ezmsNativeStore?.getItem(preference)??localStorage.getItem(preference);
+    if(saved==='muted') enabled=false;
+  }
   catch {}
   toggle.disabled=!Audio;
 
@@ -186,8 +189,13 @@ function makeGameFeedback(toggle) {
     enabled=!enabled;
     reflect();
     try {
-      if(enabled) localStorage.removeItem(preference);
-      else localStorage.setItem(preference,'muted');
+      if(enabled) {
+        globalThis.ezmsNativeStore?.removeItem(preference);
+        localStorage.removeItem(preference);
+      } else {
+        globalThis.ezmsNativeStore?.setItem(preference,'muted');
+        localStorage.setItem(preference,'muted');
+      }
     } catch {}
     if(!enabled) {
       if(output) output.gain.value=0;

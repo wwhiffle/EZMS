@@ -36,6 +36,7 @@
   const gameModel=makeGameModel({engine,seeds,makeMarkHistory,makeSelectionHistory:regionSelection.history});
   const editorModel=makeEditorModel({engine,seeds,gameModel});
   const {positionGame,copyPosition}=gameModel;
+  const autoSave=!animation && !pure ? makeGameAutoSave({seeds,positionGame}) : undefined;
   const boardOverlays=makeBoardOverlays({$,contour,inkComponents,inkTrails,inkPath});
   const boardView=makeBoardView({$,format,icon,element,feedback,overlays:boardOverlays,inkGlyph,selectBoardRectangle:(...rect)=>selectBoardRectangle(...rect)});
   const coord = i => format.coordinate(i,game.board.w);
@@ -50,7 +51,7 @@
     $('board').classList.toggle('inactive',searching || !!game?.preview);
     generationView.controls({searching,busy,auto,canAccept:generation.canAccept,continuous:generation.continuous});
     editorView.controls({game,editing,locked,hasParkedGame:!!editorModel.parkedGame,draftMinesValid,draftTotals});
-    seedView.controls({game,locked,draftMinesValid,draftTotals});
+    seedView.controls({game,editing,locked,draftMinesValid,draftTotals,canAutoSave:!!autoSave,hasManual:!!autoSave?.hasManual()});
     gameView.controls({game,editing,searching,busy,auto});
     selection.controls({game,editing,locked});
     proof.controls({game,editing,searching,auto,busy,locked,live});
@@ -117,7 +118,10 @@
       updateProofPreview();
     }
     if(pure) updatePurePanel();
-    if(!editing && game && !game.preview && game.state==='playing') autoSave?.scheduleSave(()=>editing?editorModel.parkedGame:game);
+    if(!editing && game && !game.preview && game.state==='playing') {
+      if(input.writing) autoSave?.scheduleSave(()=>editing?editorModel.parkedGame:game);
+      else autoSave?.saveNow(game);
+    }
   }
 
   // pure 信息栏：棋盘规格与雷数、开局种子、剩余雷数、错误点击次数和本轮进度，随每次重画更新；用时由计时器每 0.25 秒更新。
@@ -247,7 +251,6 @@
     compactReason:matchMedia('(max-width: 760px), (pointer: coarse) and (max-width: 1000px)'),
     makeLayout:options=>makeGameToolLayout({...options,radialLayout:makeRadialLayout(),proofLayout:proofWindowLayout})});
   const {clearHint,updateProofPreview,closeProof}=proof;
-  const autoSave=!animation && !pure ? makeGameAutoSave({seeds,positionGame}) : undefined;
   const saveCurrentGame=()=>{
     const target=editing?editorModel.parkedGame:game;
     if(target && !target.preview && !target.numbers && target.state==='playing') autoSave?.saveNow(target);
@@ -310,21 +313,41 @@
     }
     generationView.syncWallMethod();
   }
+  function restoreGame(loaded,message) {
+    if(editing) setMode(false);
+    editorModel.parkedGame=undefined;
+    applyRestoredSettings(loaded.p);
+    mount(loaded);
+    void round.restoreSavedMarks(loaded);
+    say(message,'success');
+  }
   if(autoSave) {
     window.ezmsSaveGame=saveCurrentGame;
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden') saveCurrentGame();});
     window.addEventListener('pagehide',saveCurrentGame);
     window.addEventListener('beforeunload',saveCurrentGame);
+    if($('savePosition')) $('savePosition').onclick=()=>{
+      if(editing || !game || game.preview || game.numbers || game.state!=='playing' || round.auto || gameRequests.busy || generation.searching) return;
+      dismissSearchResult();
+      const ok=autoSave.saveManual(game);
+      controls();
+      say(ok?'已手动保存当前进度。':'保存进度失败。',ok?'success':'error');
+    };
+    if($('loadPosition')) $('loadPosition').onclick=()=>{
+      if(round.auto || gameRequests.busy || generation.searching) return;
+      const loaded=autoSave.loadManual();
+      if(!loaded) {
+        controls();
+        say('暂无已保存的进度。','error');
+        return;
+      }
+      restoreGame(loaded,'已读取手动保存的进度。');
+    };
   }
   setInterval(time,250);
   controls();
   const restored=autoSave?.load();
-  if(restored) {
-    applyRestoredSettings(restored.p);
-    mount(restored);
-    void round.restoreSavedMarks(restored);
-    say('已自动恢复上次未完成的棋局。','success');
-  }
+  if(restored) restoreGame(restored,'已自动恢复上次未完成的棋局。');
   animationMode?.start();
   pureMode?.start();
 })();

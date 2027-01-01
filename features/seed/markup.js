@@ -4,6 +4,8 @@ const seedMarkup = {
   'seed-buttons': `
       <button type="button" id="importPosition"><svg class="icon" aria-hidden="true"><use href="#importIcon"/></svg>导入种子</button>
       <button type="button" id="exportPosition"><svg class="icon" aria-hidden="true"><use href="#exportIcon"/></svg>导出种子</button>
+      <button type="button" id="savePosition" title="手动保存当前棋局进度">保存进度</button>
+      <button type="button" id="loadPosition" title="读取上次手动保存的进度">读取存档</button>
       <span id="draftCheckStatus" class="status" role="status" hidden></span>
       <button type="button" id="cancelDraftCheck" aria-describedby="draftCheckStatus" hidden>取消核对</button>
 `,

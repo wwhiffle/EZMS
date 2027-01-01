@@ -133,3 +133,62 @@ test('城墙模式保留 wallStep/wallMetrics/fixedLayout；通关或损坏数�
   assert.equal(autoSave.load(),null);
   assert.equal(storage.size(),0);
 });
+
+test('原生存储桥与 localStorage 双写回退、手动存档与自动存档相互独立',()=>{
+  const seeds=makePositionSeeds(engine.adj);
+  const regionSelection=makeRegionSelection(engine.adj,makeSelectionExpression());
+  const gameModel=makeGameModel({engine,seeds,makeMarkHistory,makeSelectionHistory:regionSelection.history});
+  const nativeStore=memoryStorage();
+  const localStore=memoryStorage();
+  const prevNative=globalThis.ezmsNativeStore;
+  const prevLocal=globalThis.localStorage;
+  globalThis.ezmsNativeStore=nativeStore;
+  globalThis.localStorage=localStore;
+  try {
+    let clock=500000;
+    const autoSave=makeGameAutoSave({seeds,positionGame:gameModel.positionGame,now:()=>clock});
+    const cells=Array(36).fill('0');
+    cells[5]='1';
+    const init=seeds.create(6,6,cells.join(''));
+    init.visible[0]=init.board.clues[0];
+    init.board.opening=[0];
+    const game=gameModel.positionGame(init,{level:'normal'});
+    game.started=clock-8000;
+
+    // 手动存档同时写入原生存储与 localStorage，并独立于后续进展和通关清理
+    assert.equal(autoSave.hasManual(),false);
+    assert.equal(autoSave.saveManual(game),true);
+    assert.equal(autoSave.hasManual(),true);
+    assert.ok(nativeStore.getItem(autoSave.manualKey));
+    assert.ok(localStore.getItem(autoSave.manualKey));
+
+    // 游戏继续推进后自动存档更新，但手动存档仍停留在保存时刻
+    game.visible=game.visible.slice();
+    game.visible[6]=game.board.clues[6];
+    game.opened=2;
+    game.flags.add(5);
+    assert.equal(autoSave.saveNow(game),true);
+
+    // 通关后自动存档清除，但手动存档保留，可供随时读档重玩
+    gameModel.markWon(game,clock+2000);
+    autoSave.clear();
+    assert.equal(autoSave.load(),null);
+    assert.equal(autoSave.hasManual(),true);
+
+    // 即使只剩 localStorage（例如原生槽为空），也能回退读取
+    nativeStore.removeItem(autoSave.manualKey);
+    const loaded=autoSave.loadManual();
+    assert.ok(loaded);
+    assert.equal(loaded.opened,1);
+    assert.equal(loaded.flags.size,0);
+
+    // 手动存档损坏时自动清理
+    nativeStore.setItem(autoSave.manualKey,'bad');
+    localStore.setItem(autoSave.manualKey,'bad');
+    assert.equal(autoSave.loadManual(),null);
+    assert.equal(autoSave.hasManual(),false);
+  } finally {
+    if(prevNative===undefined) delete globalThis.ezmsNativeStore; else globalThis.ezmsNativeStore=prevNative;
+    if(prevLocal===undefined) delete globalThis.localStorage; else globalThis.localStorage=prevLocal;
+  }
+});

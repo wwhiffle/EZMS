@@ -2,10 +2,15 @@ package site.keye3tuido.ezms.offline;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.AssetManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -28,7 +33,34 @@ public final class MainActivity extends Activity {
     private static final String APP_HOST = "appassets.ezms.local";
     private static final String HOME_URL = "https://" + APP_HOST + "/index.html";
     private static final Map<String, String> MIME_TYPES = createMimeTypes();
+    private final Handler ui = new Handler(Looper.getMainLooper());
     private WebView webView;
+    private boolean exiting;
+
+    private static final class NativeStore {
+        private final SharedPreferences prefs;
+
+        NativeStore(Context context) {
+            this.prefs = context.getApplicationContext().getSharedPreferences("ezms_offline_store", MODE_PRIVATE);
+        }
+
+        @JavascriptInterface
+        public String getItem(String key) {
+            return key == null ? null : prefs.getString(key, null);
+        }
+
+        @JavascriptInterface
+        public void setItem(String key, String value) {
+            if (key == null) return;
+            prefs.edit().putString(key, value).commit();
+        }
+
+        @JavascriptInterface
+        public void removeItem(String key) {
+            if (key == null) return;
+            prefs.edit().remove(key).commit();
+        }
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -41,11 +73,13 @@ public final class MainActivity extends Activity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMediaPlaybackRequiresUserGesture(true);
         webView.setBackgroundColor(Color.WHITE);
+        webView.addJavascriptInterface(new NativeStore(this), "ezmsNativeStore");
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -214,13 +248,24 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
-        } else {
-            super.onBackPressed();
+            return;
         }
+        if (webView != null && !exiting) {
+            exiting = true;
+            ui.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed()) finish();
+            }, 120);
+            webView.evaluateJavascript("if(window.ezmsSaveGame)window.ezmsSaveGame();", ignored -> {
+                if (!isFinishing() && !isDestroyed()) finish();
+            });
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
         if (webView != null) {
             webView.destroy();
             webView = null;
